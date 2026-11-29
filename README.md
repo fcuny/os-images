@@ -38,7 +38,7 @@ The layout follows systemd's [ParticleOS](https://github.com/systemd/particleos)
   - `mkosi.initrd.conf/`: extra configuration for mkosi's default initrd.
   - `variants/broken-gate/`: an extra tree that makes the health gate fail, to test rollback.
 - `bootc/`: the bootc image, a `Containerfile` and the files it copies in (`rootfs/`).
-  - `sealed/`: the sealed variant, built on top of a published bootc image, and the certificate of the key that signs it.
+  - `sealed/`: the sealed variant, built on top of a published bootc image, with the public halves of the keys that sign it.
 - `scripts/`: build in a Linux VM, boot on the Mac, serve updates.
 
 ## Requirements
@@ -235,18 +235,29 @@ The host tracks `ghcr.io`'s `:latest`. GCE has no SMBIOS credentials, and the im
 
 `bootc/sealed/Containerfile` seals a published bootc image, following [bootc-sealed-images(7)](https://github.com/bootc-dev/bootc/blob/v1.17.5/docs/src/building/bootc-sealed-images.7.md). One UKI holds the kernel, the initramfs and a command line with the composefs digest of the image. The initramfs mounts the root only if its EROFS image has that digest, and fs-verity checks every file as it's read. The UKI and systemd-boot are signed, and on GCE the firmware trusts only `bootc/sealed/secureboot.crt`, so the machine boots this image and nothing else.
 
-- The kernel arguments come from `kargs.d` alone, since the command line is inside the UKI. `bootc install` adds `rw` only to the entries it writes itself, so the image carries it (`05-rw.toml`). Without it, `/etc` mounts read-only.
+The digest covers the image, not the host's state, so the image keeps no state it doesn't check:
+
+- `/etc` is transient (`setup-root-conf.toml`): every boot starts it from the image's copy, under a tmpfs overlay. The root stays read-only (`ro`). `/etc/machine-id` is empty, so a boot isn't a first boot each time, and `systemd.machine_id=firmware` takes the machine ID from the VM's UUID.
+- `/var` is a LUKS2 volume that `systemd-repart` makes on the first boot, in the disk's free space (`repart.d/50-var.conf`). Its only key is in the TPM, which releases it when PCR 7 (Secure Boot state and keys) and PCR 12 (extra kernel command lines) are as they were at the first boot, and PCR 11 matches values the PCR key signed. There's no recovery key.
+- sshd accepts certificates from the demo's SSH CA (`TrustedUserCAKeys`), since root's `authorized_keys` would be on `/var`. Its host key is on `/var`, so the machine can prove who it is only when the TPM unlocks it.
+
+How the image is built:
+
+- The kernel arguments come from `kargs.d` alone, since the command line is inside the UKI. `bootc install` adds nothing to it.
 - `systemd-tpm` measures the boot phases into PCR 11. The initramfs gets the TPM driver, the TPM libraries and `systemd-tpm2-generator` (`20-tpm.conf`): without the generator, the phase is measured before the driver loads, and silently skipped.
+- ukify predicts PCR 11 at the end of the initramfs and signs the value with the PCR key. A new image gets a new signature, so it still unlocks `/var`.
 - `bootc install` checks the UKI's digest against what it installs, and stops if they differ.
 
-The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the key (`SECUREBOOT_KEY`) and waits for a reviewer's approval. With the workbench running:
+The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval. `base` picks the bootc image to seal, when it isn't the same version. With the workbench running:
 
 ```sh
-gh workflow run bootc-sealed-image.yml -f version=3
-SEALED=1 scripts/bootc-gce-image 3   # the image bootc-sealed-3, with the certificate as PK, KEK and db
-SEALED=1 scripts/bootc-gce-vm 3      # a c4a-standard-1 named bootc-sealed, with Secure Boot on
+gh workflow run bootc-sealed-image.yml -f version=4 -f base=3
+SEALED=1 scripts/bootc-gce-image 4   # the image bootc-sealed-4, with the certificate as PK, KEK and db
+SEALED=1 scripts/bootc-gce-vm 4      # a c4a-standard-1 named bootc-sealed, with Secure Boot on, on a 20G disk
 ssh -i .state/keys/id_ed25519 root@<IP> bootctl status
 ```
+
+`scripts/build` makes the SSH CA and the login key's certificate, for the mkosi image. The sealed image ships the CA's public key, `bootc/sealed/rootfs/usr/share/demo/ssh-user-ca.pub`.
 
 ## Not done yet
 
@@ -254,8 +265,8 @@ ssh -i .state/keys/id_ed25519 root@<IP> bootctl status
 - **The UKI is large.** It weighs 107 MB: the kernel (18 MB), mkosi's default initrd (34 MB), and a second initrd with the kernel's modules, which is most of the rest. The base image also pulls in dracut, which never runs.
 - **Fedora builds aren't pinned.** Packages come from the current Fedora 45 mirrors. With `Snapshot=`, mkosi can only pin Fedora to the release compose, without updates. The Debian profile is pinned: with a fixed `--seed` and `--source-date-epoch`, two builds gave identical `/usr`, verity and UKI files. The tools tree isn't pinned yet (`ToolsTreeSnapshot=`).
 - **bootc images aren't signed.** The host pulls with `ostree-unverified-image:`, so nothing checks who built an update.
-- **The sealed image doesn't cover `/etc`.** `/etc` persists on the root partition, which isn't encrypted: a unit added there offline runs at the next boot. A transient `/etc` and an encrypted `/var`, unlocked by the TPM, come next.
-- **Old sealed images keep booting.** Nothing revokes a signed UKI: the firmware boots every one the key ever signed, until the key changes.
+- **Old sealed images keep booting, and unlock `/var`.** Nothing revokes a signed UKI: the firmware boots every one the key ever signed, and the TPM accepts every PCR 11 value the PCR key signed, until the keys change.
+- **A lost TPM loses `/var`.** It has no recovery key.
 - **The hostname on GCE stays `localhost`.** systemd-imds reads it from the metadata server, but imports it in the initrd, which has neither the imds package nor networking here, and systemd-firstboot, which applies it, is turned off.
 
 ## License

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Runs as systemd-repart.service's command: makes /var (repart.d/50-var.conf)
+# and binds its key to this machine's TPM.
+set -eu
+# / is a composefs mount, backed by no block device, so systemd-repart can't
+# find the root disk by itself. /sysroot is the root partition's own mount.
+disk=/dev/$(lsblk -no PKNAME "$(findmnt -fno SOURCE /sysroot)")
+# The key unseals only when the PCRs match:
+# - PCR 7, the Secure Boot state and keys, as it is now: Secure Boot off or
+#   other keys keep /var locked.
+# - PCR 12, as it is now: only systemd's separator. An extra kernel command
+#   line from SMBIOS or an addon would change it.
+# - PCR 11, through a policy: any UKI whose PCR 11 values our PCR key signed,
+#   so a new image still unlocks /var. systemd-stub passes the key's public
+#   half from the UKI, and the initramfs copies it to /run.
+exec systemd-repart --dry-run=no --tpm2-device=auto --tpm2-pcrs=7+12 \
+    --tpm2-public-key=/run/systemd/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 "$disk"

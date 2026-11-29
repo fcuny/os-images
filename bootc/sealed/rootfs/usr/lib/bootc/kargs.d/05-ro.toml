@@ -1,0 +1,4 @@
+# The composefs root is read-only, and nothing needs a writable root: /etc
+# is a tmpfs overlay and /var its own volume. Without ro, systemd-remount-fs
+# tries to remount / read-write, and fails.
+kargs = ["ro"]
