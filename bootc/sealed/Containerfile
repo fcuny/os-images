@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Seals a published debian-bootc image: one signed UKI holds the kernel, the
+# initramfs and a command line that names the composefs digest of the image.
+# With the signing certificate enrolled as the firmware's only key, the
+# machine boots this image and nothing else. See bootc-sealed-images(7).
+#
+# Build with the Secure Boot key and certificate as build secrets:
+#   podman build --secret id=secureboot_key,src=KEY \
+#       --build-arg BASE=ghcr.io/fcuny/os-images/debian-bootc:vN .
+
+ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
+
+FROM ${BASE} AS rootfs
+# systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
+# brings the TPM libraries that systemd loads when it needs them. The base
+# image's initramfs was built without it, so build it again.
+RUN apt-get update -q && \
+    apt-get install -y -q --no-install-recommends systemd-tpm && \
+    apt-get clean && rm -rf /var/lib/apt /var/cache/apt /var/log/*
+COPY rootfs/ /
+RUN kver=$(ls /usr/lib/modules) && \
+    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img
+
+# The signing tools stay out of the host image.
+FROM rootfs AS tools
+RUN apt-get update -q && \
+    apt-get install -y -q --no-install-recommends systemd-ukify sbsigntool && \
+    apt-get clean
+
+# The firmware loads systemd-boot first, so it needs a signature too.
+# bootctl, which bootc install runs, installs a .signed loader in place of
+# the unsigned one beside it.
+FROM tools AS signed-boot
+RUN --mount=type=secret,id=secureboot_key --mount=type=bind,source=secureboot.crt,target=/run/secureboot.crt \
+    mkdir /out && \
+    sbsign --key /run/secrets/secureboot_key --cert /run/secureboot.crt \
+        --output /out/systemd-bootaa64.efi.signed /usr/lib/systemd/boot/efi/systemd-bootaa64.efi
+
+# The kernel and the initramfs move to /kernel: from now on they only live in the UKI.
+FROM rootfs AS split
+COPY --from=signed-boot /out/ /usr/lib/systemd/boot/efi/
+RUN mkdir /kernel && bootc container split-kernel-and-rootfs --rootfs / --output /kernel
+
+# bootc container ukify computes the composefs digest of the tree in /target,
+# adds the kernel arguments from kargs.d, and runs ukify with the rest.
+FROM tools AS uki
+RUN --mount=type=bind,from=split,target=/target \
+    --mount=type=secret,id=secureboot_key --mount=type=bind,source=secureboot.crt,target=/run/secureboot.crt \
+    mkdir /out && kver=$(ls /target/kernel) && \
+    bootc container ukify --rootfs /target --kernel-dir /target/kernel/"$kver" -- \
+        --output /out/"$kver".efi --signtool sbsign \
+        --secureboot-private-key /run/secrets/secureboot_key \
+        --secureboot-certificate /run/secureboot.crt
+
+# The digest covers every file outside /boot, so the UKI can go in /boot.
+FROM split
+COPY --from=uki /out/ /boot/EFI/Linux/
+RUN bootc container lint

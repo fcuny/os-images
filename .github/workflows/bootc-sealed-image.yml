@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Seal a published bootc image (bootc/sealed/Containerfile) and publish it to
+# ghcr.io as debian-bootc-sealed:vVERSION and :latest.
+#
+# The job runs in the secureboot environment, which holds the Secure Boot
+# key as the SECUREBOOT_KEY secret and needs a reviewer's approval before
+# the job starts. Its certificate is bootc/sealed/secureboot.crt.
+name: bootc sealed image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the bootc image to seal, a whole number. The sealed image gets the same one.
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    environment: secureboot
+    env:
+      VERSION: ${{ inputs.version }}
+      BASE: ghcr.io/${{ github.repository }}/debian-bootc
+      IMAGE: ghcr.io/${{ github.repository }}/debian-bootc-sealed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        run: |
+          case $VERSION in ''|*[!0-9]*) echo "version must be a whole number: $VERSION" >&2; exit 1;; esac
+
+      - name: Install podman
+        run: |
+          command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
+          podman --version
+
+      # The key goes to the build as a secret, which no image layer keeps,
+      # through a file only this user can read, removed when the step ends.
+      - name: Build
+        working-directory: bootc/sealed
+        env:
+          SECUREBOOT_KEY: ${{ secrets.SECUREBOOT_KEY }}
+        run: |
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SECUREBOOT_KEY" > "$key"
+          podman build --no-hostname --no-hosts --pull=always \
+              --build-arg BASE="$BASE:v$VERSION" \
+              --secret id=secureboot_key,src="$key" \
+              --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
+              -t "$IMAGE:v$VERSION" -t "$IMAGE:latest" .
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman push "$IMAGE:v$VERSION"
+          podman push "$IMAGE:latest"
