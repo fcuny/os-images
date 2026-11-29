@@ -1,0 +1,3 @@
+# /etc starts afresh on every boot, so /etc/machine-id can't keep the ID.
+# Take it from the VM's UUID, which stays the same for the VM's life.
+kargs = ["systemd.machine_id=firmware"]

@@ -1,0 +1,10 @@
+# The composefs digest covers the image, not the host's state. A persistent
+# /etc could be edited offline, and the TPM would still unlock /var.
+# Every boot starts /etc from the image's copy, under a tmpfs overlay.
+[etc]
+mount = "transient"
+
+# /var stays the image's empty directory: fstab mounts the encrypted
+# partition over it.
+[var]
+mount = "none"

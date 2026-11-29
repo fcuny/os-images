@@ -1,4 +1,0 @@
-# bootc install adds rw to the boot entries it writes, but a UKI's command
-# line comes from kargs.d alone. Without rw, / and the persistent /etc
-# mount read-only, and the first boot fails to set up the host.
-kargs = ["rw"]

@@ -1,0 +1,3 @@
+# The TPM holds the volume's only key. headless=true makes an unlock the TPM
+# refuses fail at once, instead of asking for a password nobody can type.
+var /dev/disk/by-partlabel/var - tpm2-device=auto,headless=true

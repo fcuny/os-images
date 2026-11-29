@@ -2,17 +2,22 @@
 # Seal a published bootc image (bootc/sealed/Containerfile) and publish it to
 # ghcr.io as debian-bootc-sealed:vVERSION and :latest.
 #
-# The job runs in the secureboot environment, which holds the Secure Boot
-# key as the SECUREBOOT_KEY secret and needs a reviewer's approval before
-# the job starts. Its certificate is bootc/sealed/secureboot.crt.
+# The job runs in the secureboot environment, which needs a reviewer's
+# approval before the job starts. It holds two keys as secrets:
+# SECUREBOOT_KEY (certificate bootc/sealed/secureboot.crt) signs what the
+# firmware boots, and PCR_SIGNING_KEY (public key bootc/sealed/pcr-signing.pem)
+# signs the boot measurements that unlock /var.
 name: bootc sealed image
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version of the bootc image to seal, a whole number. The sealed image gets the same one.
+        description: Version of the sealed image, a whole number.
         required: true
+      base:
+        description: Version of the bootc image to seal, a whole number. Defaults to the sealed image's version.
+        required: false
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ jobs:
     environment: secureboot
     env:
       VERSION: ${{ inputs.version }}
+      BASE_VERSION: ${{ inputs.base || inputs.version }}
       BASE: ghcr.io/${{ github.repository }}/debian-bootc
       IMAGE: ghcr.io/${{ github.repository }}/debian-bootc-sealed
     steps:
@@ -33,26 +39,30 @@ jobs:
 
       - name: Check the version
         run: |
-          case $VERSION in ''|*[!0-9]*) echo "version must be a whole number: $VERSION" >&2; exit 1;; esac
+          for v in "$VERSION" "$BASE_VERSION"; do
+              case $v in ''|*[!0-9]*) echo "versions must be whole numbers: $v" >&2; exit 1;; esac
+          done
 
       - name: Install podman
         run: |
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
-      # The key goes to the build as a secret, which no image layer keeps,
-      # through a file only this user can read, removed when the step ends.
+      # The keys go to the build as secrets, which no image layer keeps,
+      # through files only this user can read, removed when the step ends.
       - name: Build
         working-directory: bootc/sealed
         env:
           SECUREBOOT_KEY: ${{ secrets.SECUREBOOT_KEY }}
+          PCR_SIGNING_KEY: ${{ secrets.PCR_SIGNING_KEY }}
         run: |
-          key=$(mktemp)
-          trap 'rm -f "$key"' EXIT
+          key=$(mktemp) pcr_key=$(mktemp)
+          trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
+          printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
           podman build --no-hostname --no-hosts --pull=always \
-              --build-arg BASE="$BASE:v$VERSION" \
-              --secret id=secureboot_key,src="$key" \
+              --build-arg BASE="$BASE:v$BASE_VERSION" \
+              --secret id=secureboot_key,src="$key" --secret id=pcr_key,src="$pcr_key" \
               --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
               -t "$IMAGE:v$VERSION" -t "$IMAGE:latest" .
 
