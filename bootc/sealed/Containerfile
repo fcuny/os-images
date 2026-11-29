@@ -18,8 +18,14 @@ RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends systemd-tpm && \
     apt-get clean && rm -rf /var/lib/apt /var/cache/apt /var/log/*
 COPY rootfs/ /
+# dracut copies /root into the initramfs. Here /root is a link to
+# var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
+# link whose target is missing: it reports an error and goes on without
+# /root. The base image ran dracut before it made the link.
 RUN kver=$(ls /usr/lib/modules) && \
-    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img
+    mkdir /var/roothome && \
+    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
+    rmdir /var/roothome
 
 # The signing tools stay out of the host image.
 FROM rootfs AS tools
