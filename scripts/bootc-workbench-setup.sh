@@ -48,10 +48,11 @@ BUILD
 cat > /usr/local/bin/bootc-install-image <<'INSTALL'
 #!/bin/bash
 # bootc-install-image VERSION REGISTRY [KEYS]: install that version on a fresh 10G disk, into /out/bootc-disk.raw.
+# IMAGE_NAME picks another image in the registry (default debian-bootc).
 # The installed host tracks :latest, so `bootc upgrade` follows new builds.
 # KEYS, a file under /keys, becomes root's authorized_keys, for hosts with no other way in.
 set -euo pipefail
-v=$1 img=$2/debian-bootc keys=()
+v=$1 img=$2/${IMAGE_NAME:-debian-bootc} keys=()
 [ -z "${3:-}" ] || keys=(--root-ssh-authorized-keys "$3")
 rm -f /work/disk.raw && truncate -s 10G /work/disk.raw
 # bootc runs from the image itself. It needs the host's devices, udev and

@@ -38,6 +38,7 @@ The layout follows systemd's [ParticleOS](https://github.com/systemd/particleos)
   - `mkosi.initrd.conf/`: extra configuration for mkosi's default initrd.
   - `variants/broken-gate/`: an extra tree that makes the health gate fail, to test rollback.
 - `bootc/`: the bootc image, a `Containerfile` and the files it copies in (`rootfs/`).
+  - `sealed/`: the sealed variant, built on top of a published bootc image, and the certificate of the key that signs it.
 - `scripts/`: build in a Linux VM, boot on the Mac, serve updates.
 
 ## Requirements
@@ -230,12 +231,31 @@ ssh -i .state/keys/id_ed25519 root@<IP> bootc upgrade
 
 The host tracks `ghcr.io`'s `:latest`. GCE has no SMBIOS credentials, and the image runs no guest agent, so `bootc install` writes root's `authorized_keys` (`--root-ssh-authorized-keys`). Debian's cloud kernel has the driver for Google's virtual network card (gVNIC). Delete the VM and the image when you're done.
 
+### The sealed image
+
+`bootc/sealed/Containerfile` seals a published bootc image, following [bootc-sealed-images(7)](https://github.com/bootc-dev/bootc/blob/v1.17.5/docs/src/building/bootc-sealed-images.7.md). One UKI holds the kernel, the initramfs and a command line with the composefs digest of the image. The initramfs mounts the root only if its EROFS image has that digest, and fs-verity checks every file as it's read. The UKI and systemd-boot are signed, and on GCE the firmware trusts only `bootc/sealed/secureboot.crt`, so the machine boots this image and nothing else.
+
+- The kernel arguments come from `kargs.d` alone, since the command line is inside the UKI. `bootc install` adds `rw` only to the entries it writes itself, so the image carries it (`05-rw.toml`). Without it, `/etc` mounts read-only.
+- `systemd-tpm` measures the boot phases into PCR 11. The initramfs gets the TPM driver, the TPM libraries and `systemd-tpm2-generator` (`20-tpm.conf`): without the generator, the phase is measured before the driver loads, and silently skipped.
+- `bootc install` checks the UKI's digest against what it installs, and stops if they differ.
+
+The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the key (`SECUREBOOT_KEY`) and waits for a reviewer's approval. With the workbench running:
+
+```sh
+gh workflow run bootc-sealed-image.yml -f version=3
+SEALED=1 scripts/bootc-gce-image 3   # the image bootc-sealed-3, with the certificate as PK, KEK and db
+SEALED=1 scripts/bootc-gce-vm 3      # a c4a-standard-1 named bootc-sealed, with Secure Boot on
+ssh -i .state/keys/id_ed25519 root@<IP> bootctl status
+```
+
 ## Not done yet
 
 - **Update files aren't signed.** The transfers set `Verify=no`. Signed `SHA256SUMS` and signed verity root hashes come with the secure boot note.
 - **The UKI is large.** It weighs 107 MB: the kernel (18 MB), mkosi's default initrd (34 MB), and a second initrd with the kernel's modules, which is most of the rest. The base image also pulls in dracut, which never runs.
 - **Fedora builds aren't pinned.** Packages come from the current Fedora 45 mirrors. With `Snapshot=`, mkosi can only pin Fedora to the release compose, without updates. The Debian profile is pinned: with a fixed `--seed` and `--source-date-epoch`, two builds gave identical `/usr`, verity and UKI files. The tools tree isn't pinned yet (`ToolsTreeSnapshot=`).
 - **bootc images aren't signed.** The host pulls with `ostree-unverified-image:`, so nothing checks who built an update.
+- **The sealed image doesn't cover `/etc`.** `/etc` persists on the root partition, which isn't encrypted: a unit added there offline runs at the next boot. A transient `/etc` and an encrypted `/var`, unlocked by the TPM, come next.
+- **Old sealed images keep booting.** Nothing revokes a signed UKI: the firmware boots every one the key ever signed, until the key changes.
 - **The hostname on GCE stays `localhost`.** systemd-imds reads it from the metadata server, but imports it in the initrd, which has neither the imds package nor networking here, and systemd-firstboot, which applies it, is turned off.
 
 ## License

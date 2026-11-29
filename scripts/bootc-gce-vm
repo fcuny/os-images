@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # bootc-gce-vm VERSION: start a C4A machine (Google Axion, arm64) named bootc-demo from image bootc-demo-VERSION.
 # Log in with the key bootc-gce-image installed: ssh -i .state/keys/id_ed25519 root@<external IP>
+# SEALED=1 starts bootc-sealed from image bootc-sealed-VERSION instead, with Secure Boot on.
 set -eu
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/gce-env"
 v=${1:?usage: bootc-gce-vm VERSION}
-gcloud compute instances create bootc-demo --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
-    --machine-type c4a-standard-1 --image "bootc-demo-$v" \
+vm=bootc-demo shielded=--no-shielded-secure-boot
+if [ -n "${SEALED:-}" ]; then vm=bootc-sealed shielded=--shielded-secure-boot; fi
+gcloud compute instances create "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
+    --machine-type c4a-standard-1 --image "$vm-$v" \
     --boot-disk-type hyperdisk-balanced --boot-disk-size 10GB \
     --network-interface nic-type=GVNIC \
-    --no-shielded-secure-boot
-gcloud compute instances describe bootc-demo --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
+    "$shielded" --shielded-vtpm --shielded-integrity-monitoring
+gcloud compute instances describe "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
     --format 'value(networkInterfaces[0].accessConfigs[0].natIP)'
