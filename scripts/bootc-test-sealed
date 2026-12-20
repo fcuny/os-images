@@ -49,9 +49,10 @@ cat "$work/ca.pub" >> "$sealed/rootfs/usr/share/demo/ssh-user-ca.pub"
 
 build() { # VERSION
     step "Building version $1"
-    podman build -q --no-hostname --no-hosts \
+    podman build --no-hostname --no-hosts \
         --build-arg IMAGE_VERSION="$1" --build-arg REGISTRY=10.0.2.2:5000 \
-        -t "localhost/debian-bootc:v$1" "$work/bootc"
+        -t "localhost/debian-bootc:v$1" "$work/bootc" > "$out/build-v$1.log" 2>&1 ||
+        { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
     step "Sealing version $1"
     podman build --no-hostname --no-hosts --build-arg BASE="localhost/debian-bootc:v$1" \
         --secret id=secureboot_key,src="$work/ours.key" --secret id=pcr_key,src="$work/pcr.key" \
@@ -160,7 +161,7 @@ step "Booting with firmware that trusts another key"
 start_vm other
 deadline=$((SECONDS + 60)) refused=''
 while [ "$SECONDS" -lt "$deadline" ] && [ -z "$refused" ]; do
-    ! grep -aqiE 'access denied|security violation' "$console" || refused=yes
+    ! grep -aqisE 'access denied|security violation' "$console" || refused=yes
     ! boot_id >/dev/null || fail "the firmware booted an image signed with a key it doesn't trust"
     sleep 1
 done
