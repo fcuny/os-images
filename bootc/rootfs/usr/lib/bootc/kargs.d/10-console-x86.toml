@@ -1,0 +1,3 @@
+# GCE's x86 machines print the serial console on ttyS0, as qemu's q35 does.
+kargs = ["console=ttyS0"]
+match-architectures = ["x86_64"]
