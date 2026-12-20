@@ -5,7 +5,7 @@
 /examples/mkosi/mkosi.tools/
 /examples/mkosi/mkosi.cache/
 .DS_Store
-# The demo signing key, made locally (see README).
+# The demo signing key, made locally (see scripts/README.md).
 /examples/mkosi/mkosi.key
 /examples/mkosi/mkosi.crt
 /examples/mkosi/mkosi.extra/usr/share/demo/ssh-user-ca.pub
