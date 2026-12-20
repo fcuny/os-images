@@ -12,8 +12,10 @@ on:
     paths:
       - images/base/**
       - examples/sealed-demo/**
+      - sealing/**
       - '!**/README.md'
       - scripts/bootc/install-disk
+      - scripts/bootc/seal
       - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
   push:
@@ -21,8 +23,10 @@ on:
     paths:
       - images/base/**
       - examples/sealed-demo/**
+      - sealing/**
       - '!**/README.md'
       - scripts/bootc/install-disk
+      - scripts/bootc/seal
       - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
   workflow_dispatch:
