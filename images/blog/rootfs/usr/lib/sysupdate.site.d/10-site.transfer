@@ -1,0 +1,18 @@
+# The website's images, signed with the key whose certificate is in
+# /usr/lib/verity.d. systemd-sysupdate only downloads them: site-update
+# switches Caddy to one once its signature checks out. The manifest isn't
+# signed (Verify=no), so the bucket decides which versions exist.
+[Transfer]
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://storage.googleapis.com/fcuny-blog-site/
+MatchPattern=site_@v.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/blog/site
+MatchPattern=site_@v.raw
+Mode=0644
+InstancesMax=3

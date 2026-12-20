@@ -1,0 +1,12 @@
+# Enabled by its link in timers.target.wants: a sealed machine never has a
+# first boot, so presets don't apply.
+[Unit]
+Description=Check for a new version of the website
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Download the newest website image, and switch Caddy to it once systemd has
+# checked its signature. An image that fails the check is deleted, and Caddy
+# keeps the one it has. Run by site-update.service.
+set -eu
+dir=/var/lib/blog/site
+current=$dir/current.raw
+check=/run/blog/site-check
+
+/usr/lib/systemd/systemd-sysupdate --component=site update
+
+# Newest first. sysupdate names them site_VERSION.raw.
+for image in $(find "$dir" -maxdepth 1 -name 'site_*.raw' | sort -rV); do
+    [ "$image" != "$(readlink "$current" || true)" ] || exit 0
+    # Only mounting checks the signature: systemd-dissect --validate doesn't.
+    if systemd-dissect --image-policy=root=signed --read-only --mkdir --mount "$image" "$check"; then
+        systemd-dissect --umount --rmdir "$check"
+    else
+        echo "Refusing $image: its signature doesn't check out." >&2
+        rm -f "$image"
+        continue
+    fi
+    ln -sfn "$image" "$current.new" && mv -T "$current.new" "$current"
+    # A stopped Caddy picks it up when it starts. A running one gets it in place
+    # of the old one, without a restart: requests keep being answered.
+    if systemctl -q is-active caddy.service; then
+        systemctl mount-image --read-only caddy.service "$image" /usr/share/blog
+    fi
+    echo "Serving $(basename "$image")."
+    exit 0
+done
