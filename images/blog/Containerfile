@@ -4,6 +4,14 @@
 # (scripts/bootc/seal).
 
 ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
+
+# Caddy's own package: Debian's is several security fixes behind. README.md
+# says how to change the version.
+FROM scratch AS caddy
+ARG CADDY_VERSION=2.11.9
+ADD --checksum=sha256:bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb \
+    https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.deb /caddy.deb
+
 FROM ${BASE}
 
 # Nobody logs in to this machine: a change is a new image.
@@ -11,10 +19,12 @@ RUN apt-get purge -y -q openssh-server openssh-sftp-server
 
 # Before Caddy, so that its package finds the user instead of making one with
 # whatever number is free: /var keeps its files from one image to the next.
+# media-types tells Caddy the content type of less common files.
 COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
-RUN systemd-sysusers blog.conf && \
+RUN --mount=type=bind,from=caddy,target=/run/caddy \
+    systemd-sysusers blog.conf && \
     apt-get update -q && \
-    apt-get install -y -q caddy && \
+    apt-get install -y -q /run/caddy/caddy.deb media-types && \
     apt-get clean && \
     rm -rf /var/lib/apt /var/cache/apt /var/log/* /var/lib/caddy /usr/share/caddy
 

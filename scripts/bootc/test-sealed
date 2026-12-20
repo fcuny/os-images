@@ -196,11 +196,13 @@ check_sealed-demo() {
         -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
 }
 check_blog() { # VERSION
-    local listening
+    local listening caddy
     curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" > "$work/page.html" || fail "no answer from the web server"
     cmp "$work/page.html" "$work/image/rootfs/usr/share/blog/index.html" || fail "not the page in the image"
     # shellcheck disable=SC2016
     [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
+    caddy=$(sed -n 's/^ARG CADDY_VERSION=//p' "$work/image/Containerfile")
+    [ "$(vm 'caddy version' | cut -d' ' -f1)" = "v$caddy" ] || fail "not Caddy $caddy"
     ! vm 'touch /etc/test 2>/dev/null' || fail "/etc is writable"
     # This is why /etc is read-only: an extension can be merged over it, and taken off again.
     # shellcheck disable=SC2016
