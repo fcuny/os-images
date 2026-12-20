@@ -1,26 +1,36 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# test-sealed OUT: build the bootc image and seal it with throwaway keys, install it on a disk, and
-# boot it in qemu with Secure Boot and a TPM. Runs as root on Linux (see .github/workflows/bootc-test.yml).
+# test-sealed DIR OUT: build the bootc image and the image in DIR on top of it, seal it with throwaway keys,
+# install it on a disk, and boot it in qemu with Secure Boot and a TPM. DIR is examples/sealed-demo or
+# images/blog. Runs as root on Linux (see .github/workflows/bootc-test.yml).
 #
 # The VM looks like an e2-micro: 1 GB of memory, a virtio-scsi disk. The test checks that
 # - Secure Boot is on with our key, /var is encrypted, and no unit failed
+# - the image does its job (check_sealed-demo, check_blog)
 # - /var unlocks again after a reboot, and after an update to a new image
 # - firmware that trusts another key refuses to boot the disk
 # On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
+#
+# The blog image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
+# firmware's tables, which runs the test's commands from a virtio port. The image has nothing for the test in
+# it. Only whoever runs the VM can do this, and they already control the machine; on another machine than its
+# own, the disk's /var stays locked.
 #
 # OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 #
 # Compiling bootc takes most of the time. BOOTC_CACHE names a file that keeps the result: the test uses
 # it if it exists, and makes it if not. The caller decides when it's too old.
 set -euo pipefail
-[ $# -eq 1 ] || { echo "usage: $0 OUT" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "usage: $0 DIR OUT" >&2; exit 2; }
+dir=$(cd "$1" && pwd) name=$(basename "$1")
+case $name in sealed-demo|blog) ;; *) echo "no checks for $name" >&2; exit 2;; esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
-mkdir -p "$1"; out=$(cd "$1" && pwd)
+mkdir -p "$2"; out=$(cd "$2" && pwd)
 work=$(mktemp -d)
-port=2222
+ssh_port=2222 http_port=8080
+image=localhost/$name
 # 10.0.2.2 is the host, as the VM sees it through qemu's user network.
-target=10.0.2.2:5000/debian-bootc-sealed:latest
+target=10.0.2.2:5000/$name:latest
 
 qemu_pid='' swtpm_pid='' console=''
 cleanup() {
@@ -35,21 +45,22 @@ fail() { echo "FAILED: $1" >&2; [ ! -f "$console" ] || tail -60 "$console" >&2; 
 
 step "Making throwaway keys"
 cp -r "$root/images/base" "$work/base"
-cp -r "$root/examples/sealed-demo" "$work/sealed"
-sealed=$work/sealed
-for name in ours other; do
-    openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $name/" \
-        -keyout "$work/$name.key" -out "$work/$name.crt" 2>/dev/null
+cp -r "$dir" "$work/image"
+for key in ours other; do
+    openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
+        -keyout "$work/$key.key" -out "$work/$key.crt" 2>/dev/null
 done
-cp "$work/ours.crt" "$sealed/secureboot.crt"
+cp "$work/ours.crt" "$work/image/secureboot.crt"
 cp "$work/ours.crt" "$out/secureboot.crt"
 openssl genrsa -out "$work/pcr.key" 2048 2>/dev/null
-openssl rsa -in "$work/pcr.key" -pubout -out "$sealed/pcr-signing.pem" 2>/dev/null
-ssh-keygen -q -t ed25519 -N '' -f "$work/ca"
-ssh-keygen -q -t ed25519 -N '' -f "$work/id"
-ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
-# Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
-cat "$work/ca.pub" >> "$sealed/rootfs/usr/share/demo/ssh-user-ca.pub"
+openssl rsa -in "$work/pcr.key" -pubout -out "$work/image/pcr-signing.pem" 2>/dev/null
+if [ "$name" = sealed-demo ]; then
+    ssh-keygen -q -t ed25519 -N '' -f "$work/ca"
+    ssh-keygen -q -t ed25519 -N '' -f "$work/id"
+    ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
+    # Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
+    cat "$work/ca.pub" >> "$work/image/rootfs/usr/share/demo/ssh-user-ca.pub"
+fi
 
 step "Getting bootc"
 bootc_image=localhost/bootc-compiled:latest
@@ -69,14 +80,14 @@ build() { # VERSION
         -t "localhost/debian-bootc:v$1" "$work/base" > "$out/build-v$1.log" 2>&1 ||
         { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
     step "Sealing version $1"
-    "$root/scripts/bootc/seal" "$sealed" "localhost/debian-bootc:v$1" "localhost/debian-bootc-sealed:v$1" \
-        "$work/ours.key" "$work/pcr.key" > "$out/seal-v$1.log" 2>&1 ||
+    "$root/scripts/bootc/seal" "$work/image" "localhost/debian-bootc:v$1" "$image:v$1" \
+        "$work/ours.key" "$work/pcr.key" --build-arg IMAGE_VERSION="$1" > "$out/seal-v$1.log" 2>&1 ||
         { tail -40 "$out/seal-v$1.log" >&2; fail "sealing version $1"; }
 }
 
 build 1
 step "Installing version 1"
-"$root/scripts/bootc/install-disk" localhost/debian-bootc-sealed:v1 "$target" "$out/disk.raw" \
+"$root/scripts/bootc/install-disk" "$image:v1" "$target" "$out/disk.raw" \
     > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }
 
 if [ "$(uname -m)" != x86_64 ]; then
@@ -87,17 +98,38 @@ fi
 build 2
 step "Publishing version 2"
 podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2 >/dev/null
-podman push -q --tls-verify=false localhost/debian-bootc-sealed:v2 localhost:5000/debian-bootc-sealed:latest
+podman push -q --tls-verify=false "$image:v2" "localhost:5000/$name:latest"
 
 # The first boot makes /var in the space past the image's 10G.
 cp --sparse=always "$out/disk.raw" "$work/disk.raw"
 truncate -s 20G "$work/disk.raw"
 guid=$(cat /proc/sys/kernel/random/uuid)
-for name in ours other; do
-    virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.fd --output "$work/$name.fd" --secure-boot \
-        --set-pk "$guid" "$work/$name.crt" --add-kek "$guid" "$work/$name.crt" --add-db "$guid" "$work/$name.crt" \
+for key in ours other; do
+    virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.fd --output "$work/$key.fd" --secure-boot \
+        --set-pk "$guid" "$work/$key.crt" --add-kek "$guid" "$work/$key.crt" --add-db "$guid" "$work/$key.crt" \
         >/dev/null 2>&1
 done
+
+# What the VM runs: it says when it has booted, then runs a command per line and answers with a line. Both
+# ways, what can hold any character is in base64. Reading the port fails until qemu's end has it open.
+guest_shell=$(base64 -w0 <<'GUEST'
+until exec 3<>/dev/virtio-ports/test; do sleep 0.2; done
+echo "ready $(cat /proc/sys/kernel/random/boot_id)" >&3
+while IFS= read -r line <&3; do
+    output=$(base64 -d <<< "$line" | bash 2>&1)
+    status=$?
+    echo "status $status $(base64 -w0 <<< "$output")" >&3
+done
+GUEST
+)
+test_unit=$(base64 -w0 <<UNIT
+[Service]
+ExecStart=/bin/bash -c "echo $guest_shell | base64 -d > /run/test-shell; exec bash /run/test-shell"
+UNIT
+)
+wants_test=$(printf '[Unit]\nWants=test-shell.service\n' | base64 -w0)
+mkfifo "$work/vm.in" "$work/vm.out"
+exec {vm_in}<>"$work/vm.in" {vm_out}<>"$work/vm.out"
 
 start_vm() { # KEY: boot with firmware that trusts ours or other
     console=$out/console-$1.log
@@ -110,7 +142,11 @@ start_vm() { # KEY: boot with firmware that trusts ours or other
         -drive if=pflash,format=raw,unit=1,file="$work/$1.fd" \
         -chardev socket,id=tpm,path="$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
         -device virtio-scsi-pci -drive if=none,id=hd,format=raw,file="$work/disk.raw" -device scsi-hd,drive=hd \
-        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-rng-pci \
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80 \
+        -device virtio-rng-pci -device virtio-serial-pci \
+        -chardev pipe,id=test,path="$work/vm" -device virtserialport,chardev=test,name=test \
+        -smbios type=11,value=io.systemd.credential.binary:systemd.extra-unit.test-shell.service="$test_unit" \
+        -smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target="$wants_test" \
         -uuid "$guid" -display none -serial file:"$console" &
     qemu_pid=$!
 }
@@ -119,56 +155,88 @@ stop_vm() {
     wait "$swtpm_pid" 2>/dev/null || true
     qemu_pid='' swtpm_pid=''
 }
-vm() {
-    ssh -q -i "$work/id" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=3 -o ServerAliveInterval=5 root@127.0.0.1 "$@"
+vm() { # COMMAND: run it as root in the VM
+    local word status output
+    base64 -w0 <<< "$1" >&"$vm_in"; echo >&"$vm_in"
+    read -r -t 900 -u "$vm_out" word status output || fail "the VM didn't answer: $1"
+    [ "$word" = status ] || fail "expected an answer from the VM, got: $word $status"
+    base64 -d <<< "$output"
+    return "$status"
 }
-boot_id() { vm cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
-wait_boot() { # OLD_BOOT_ID: wait for a boot other than that one to finish
-    local id deadline=$((SECONDS + 180))
-    while [ "$SECONDS" -lt "$deadline" ]; do
-        if id=$(boot_id) && [ -n "$id" ] && [ "$id" != "$1" ]; then
-            vm systemctl is-system-running --wait >/dev/null || true
-            return 0
-        fi
-        kill -0 "$qemu_pid" 2>/dev/null || fail "qemu stopped"
-        sleep 1
+wait_boot() { # wait for the VM to say it's up, then for the boot to finish
+    local word='' boot_id _ deadline=$((SECONDS + 180))
+    while [ "$word" != ready ]; do
+        until read -r -t 0 -u "$vm_out"; do
+            [ "$SECONDS" -lt "$deadline" ] || fail "the VM didn't boot"
+            kill -0 "$qemu_pid" 2>/dev/null || fail "qemu stopped"
+            sleep 0.5
+        done
+        read -r -u "$vm_out" word boot_id _   # or the answer to the reboot command
     done
-    fail "the VM didn't boot"
+    echo "boot $boot_id"
+    vm 'systemctl is-system-running --wait' || true
 }
 reboot_vm() {
-    local id; id=$(boot_id)
-    vm systemctl reboot || true
-    wait_boot "$id"
+    base64 -w0 <<< 'systemctl reboot' >&"$vm_in"; echo >&"$vm_in"
+    wait_boot
 }
 check() { # VERSION
     local failed
-    vm bootctl status 2>/dev/null | grep -q 'Secure Boot: enabled (user)' || fail "Secure Boot isn't enabled"
-    [ "$(vm findmnt -no SOURCE /var)" = /dev/mapper/var ] || fail "/var isn't the encrypted volume"
-    [ "$(vm cat /usr/lib/demo-version)" = "$1" ] || fail "not running version $1"
-    failed=$(vm systemctl --failed --plain --no-legend)
-    [ -z "$failed" ] || fail "failed units: $failed"
+    vm 'bootctl status 2>/dev/null' | grep -q 'Secure Boot: enabled (user)' || fail "Secure Boot isn't enabled"
+    [ "$(vm 'findmnt -no SOURCE /var')" = /dev/mapper/var ] || fail "/var isn't the encrypted volume"
+    [ "$(vm 'cat /usr/lib/demo-version')" = "$1" ] || fail "not running version $1"
+    failed=$(vm 'systemctl --failed --plain --no-legend')
+    [ -z "$failed" ] || { vm 'journalctl -b -p warning --no-pager | tail -60' >&2; fail "failed units: $failed"; }
+    "check_$name" "$1"
+    vm 'journalctl -b -p warning --no-pager -o short-monotonic' >> "$out/journal.log"
     vm 'systemd-analyze time | head -1; free -m'
+}
+check_sealed-demo() {
+    [ "$(ssh -q -i "$work/id" -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
+}
+check_blog() { # VERSION
+    local listening caddy
+    curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" > "$work/page.html" || fail "no answer from the web server"
+    cmp "$work/page.html" "$work/image/rootfs/usr/share/blog/index.html" || fail "not the page in the image"
+    # shellcheck disable=SC2016
+    [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
+    # Caddy warns that the test's shell has no HOME.
+    caddy=$(sed -n 's/^ARG CADDY_VERSION=//p' "$work/image/Containerfile")
+    [ "$(vm 'caddy version 2>/dev/null' | cut -d' ' -f1)" = "v$caddy" ] || fail "not Caddy $caddy"
+    ! vm 'touch /etc/test 2>/dev/null' || fail "/etc is writable"
+    # This is why /etc is read-only: an extension can be merged over it, and taken off again.
+    # shellcheck disable=SC2016
+    vm 'set -e; ext=/run/confexts/test/etc; mkdir -p $ext/extension-release.d
+        echo ID=_any > $ext/extension-release.d/extension-release.test; echo merged > $ext/test
+        systemd-confext merge; grep -qx merged /etc/test; test -s /etc/caddy/Caddyfile
+        systemd-confext unmerge; test ! -e /etc/test; rm -r /run/confexts/test' ||
+        fail "a configuration extension can't be merged over /etc"
+    # systemd-resolved answers for _gateway itself, so this needs nothing outside the VM.
+    vm 'getent -s dns hosts _gateway && resolvectl dns | grep 10.0.2.3' || fail "no name resolution"
+    listening=$(vm "ss -Hltn | awk '{print \$4}' | grep -vE '^(127\.|\[::1\])' | sort -u")
+    [ "$listening" = '*:80' ] || fail "listening on more than port 80: $listening"
+    [ "$(vm 'stat -c %U:%a /var/lib/caddy')" = caddy:700 ] || fail "Caddy's directory isn't its own"
 }
 
 step "Booting version 1"
 start_vm ours
-wait_boot ''
+wait_boot
 check 1
 vm 'echo kept > /var/lib/marker'
 
 step "Rebooting"
 reboot_vm
 check 1
-[ "$(vm cat /var/lib/marker)" = kept ] || fail "/var lost its files in a reboot"
+[ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in a reboot"
 
 step "Updating to version 2"
-vm 'systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
+vm 'set -e; systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
     > "$out/upgrade.log" 2>&1 || { cat "$out/upgrade.log" >&2; fail "bootc upgrade"; }
 tail -12 "$out/upgrade.log"
 reboot_vm
 check 2
-[ "$(vm cat /var/lib/marker)" = kept ] || fail "/var lost its files in an update"
+[ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in an update"
 stop_vm
 
 step "Booting with firmware that trusts another key"
@@ -176,7 +244,7 @@ start_vm other
 deadline=$((SECONDS + 60)) refused=''
 while [ "$SECONDS" -lt "$deadline" ] && [ -z "$refused" ]; do
     ! grep -aqisE 'access denied|security violation' "$console" || refused=yes
-    ! boot_id >/dev/null || fail "the firmware booted an image signed with a key it doesn't trust"
+    ! read -r -t 0 -u "$vm_out" || fail "the firmware booted an image signed with a key it doesn't trust"
     sleep 1
 done
 [ -n "$refused" ] || fail "the firmware never said it refused the image"

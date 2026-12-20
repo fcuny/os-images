@@ -6,7 +6,8 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 
 | Directory | What it is | Runs on |
 | --- | --- | --- |
-| [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the sealed one builds on | arm64, amd64 |
+| [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the sealed ones build on | arm64, amd64 |
+| [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd (not published yet) | amd64 |
 | [`examples/sealed-demo`](examples/sealed-demo/README.md) | The bootc image, sealed: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | arm64, amd64 |
 | [`examples/mkosi`](examples/mkosi/README.md) | Fedora or Debian built with [mkosi](https://github.com/systemd/mkosi): two `/usr` slots, automatic rollback, and system extensions | arm64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one | |

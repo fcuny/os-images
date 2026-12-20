@@ -1,0 +1,11 @@
+# /etc is the image's own directory, read-only and checked like the rest of
+# the image. Signed configuration extensions can then be merged over it. They
+# couldn't be over a transient /etc: that's an overlay already, and the
+# kernel doesn't stack one more on top of it and the composefs root.
+[etc]
+mount = "none"
+
+# /var stays the image's empty directory: fstab mounts the encrypted
+# partition over it.
+[var]
+mount = "none"

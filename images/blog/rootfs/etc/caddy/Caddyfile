@@ -1,0 +1,5 @@
+# HTTP only, until the machine has a name to get a certificate for.
+:80 {
+	root * /usr/share/blog
+	file_server
+}
