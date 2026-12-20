@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The blog's web server, before it's sealed: the Debian bootc image with
+# Caddy, a read-only /etc and no sshd. sealing/Containerfile seals it
+# (scripts/bootc/seal).
+
+ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
+FROM ${BASE}
+
+# Nobody logs in to this machine: a change is a new image.
+RUN apt-get purge -y -q openssh-server openssh-sftp-server
+
+# Before Caddy, so that its package finds the user instead of making one with
+# whatever number is free: /var keeps its files from one image to the next.
+COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
+RUN systemd-sysusers blog.conf && \
+    apt-get update -q && \
+    apt-get install -y -q caddy && \
+    apt-get clean && \
+    rm -rf /var/lib/apt /var/cache/apt /var/log/* /var/lib/caddy /usr/share/caddy
+
+COPY rootfs/ /
+
+# Last, so that a new version only changes the final layer.
+ARG IMAGE_VERSION=1
+RUN printf 'IMAGE_ID=blog\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >> /usr/lib/os-release
+LABEL org.opencontainers.image.version=$IMAGE_VERSION
