@@ -3,7 +3,7 @@
 # Sourced by the gce-* scripts. The defaults are this repository's own project;
 # set these in your shell to use another:
 #   GCE_PROJECT  the project to use
-#   GCE_ZONE     a zone with C4A machines
+#   GCE_ZONE     a zone with C4A machines, or any zone for ARCH=amd64
 #   GCE_BUCKET   a private bucket, for uploading the image
 #   GCE_UPDATES_BUCKET  a bucket readable by anyone, for the mkosi image's update files
 #                       (the bootc image updates from ghcr.io instead)
