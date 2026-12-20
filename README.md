@@ -19,7 +19,7 @@ The image is Fedora 45 for arm64, built with mkosi v27.1.
 - System extensions add to the read-only `/usr` without a new image: `debug` (strace and tcpdump, signed) and `extra-modules` (Fedora's kernel-modules-extra). `demo-config` is a configuration extension for `/etc`. The image only merges signed system extensions at boot (`/usr/lib/systemd/sysext.conf.d/10-signed.conf`), and trusts the certificate mkosi installs in `/usr/lib/verity.d/`.
 - A kernel panic reboots after 10 seconds (`panic=10`). A hardware watchdog (`RuntimeWatchdogSec=30s`) reboots a hung kernel or PID 1. The watchdog doesn't help with emergency mode, since PID 1 is still running there and keeps the watchdog fed.
 
-Logins use SSH certificates: the image trusts a CA whose public key ships in `/usr/share/demo/` (`TrustedUserCAKeys`), so a machine needs no keys of its own. `scripts/build` makes the CA and signs the demo key.
+Logins use SSH certificates: the image trusts a CA whose public key ships in `/usr/share/demo/` (`TrustedUserCAKeys`), so a machine needs no keys of its own. `scripts/mkosi/build` makes the CA and signs the demo key.
 
 The `debian` profile builds the same image on Debian testing (forky), for the GCE example. It pins every package to one snapshot of snapshot.debian.org.
 
@@ -27,7 +27,9 @@ The layout follows systemd's [ParticleOS](https://github.com/systemd/particleos)
 
 ## Layout
 
-- `mkosi/`: the mkosi configuration.
+- `images/base/`: the bootc image, a `Containerfile` and the files it copies in (`rootfs/`).
+- `examples/sealed-demo/`: the sealed bootc image, built on top of a published bootc image, with the public halves of the keys that sign it.
+- `examples/mkosi/`: the mkosi configuration.
   - `mkosi.images/base/`: the operating system, as a directory. The disk image (`mkosi.conf`) and the extensions are built on top of it.
   - `mkosi.images/debug/`, `mkosi.images/extra-modules/`: system extensions.
   - `mkosi.images/demo-config/`: a configuration extension.
@@ -37,16 +39,14 @@ The layout follows systemd's [ParticleOS](https://github.com/systemd/particleos)
   - `mkosi.extra/usr/lib/sysupdate.d/`: what an update downloads, and where it writes it.
   - `mkosi.initrd.conf/`: extra configuration for mkosi's default initrd.
   - `variants/broken-gate/`: an extra tree that makes the health gate fail, to test rollback.
-- `bootc/`: the bootc image, a `Containerfile` and the files it copies in (`rootfs/`).
-  - `sealed/`: the sealed variant, built on top of a published bootc image, with the public halves of the keys that sign it.
-- `scripts/`: build in a Linux VM, boot on the Mac, serve updates.
+- `scripts/`: build in a Linux VM, boot on the Mac, serve updates. `scripts/mkosi/` and `scripts/bootc/` hold what is specific to each kind of image.
 
 ## Requirements
 
 - macOS on Apple silicon.
 - [c2vm](https://github.com/fcuny/c2vm) 0.2 or later, for builds. Set `C2VM` if the right one isn't first on your `PATH`.
 - qemu from Homebrew (`brew install qemu`), which ships the edk2 UEFI firmware.
-- openssl, to make the demo key that signs the debug extension. `scripts/build` makes it in `mkosi/mkosi.key` the first time; it isn't committed.
+- openssl, to make the demo key that signs the debug extension. `scripts/mkosi/build` makes it in `examples/mkosi/mkosi.key` the first time; it isn't committed.
 
 The build runs in a c2vm VM, since mkosi needs Linux. The image boots on the Mac itself with qemu and Apple's hypervisor (`-accel hvf`). Booting inside c2vm would need nested virtualization, which only M3 and later chips have.
 
@@ -55,27 +55,27 @@ The build runs in a c2vm VM, since mkosi needs Linux. The image boots on the Mac
 Start the build VM in one terminal and leave it running:
 
 ```sh
-scripts/workbench
+scripts/mkosi/workbench
 ```
 
 Build two versions. The first build also builds mkosi's tools tree, which takes several minutes. Later builds take under a minute.
 
 ```sh
-scripts/build 1
-scripts/build 2
+scripts/mkosi/build 1
+scripts/mkosi/build 2
 ```
 
 Serve updates in a second terminal, and publish version 2:
 
 ```sh
-scripts/serve
-scripts/publish 2
+scripts/mkosi/serve
+scripts/mkosi/publish 2
 ```
 
 Boot version 1 from a fresh disk in a third terminal:
 
 ```sh
-scripts/vm-reset 1
+scripts/mkosi/vm-reset 1
 scripts/vm-start
 ```
 
@@ -94,8 +94,8 @@ scripts/vm-ssh 'grep IMAGE_VERSION /usr/lib/os-release; bootctl list'
 To watch a rollback, build a version whose health gate fails, publish it, and update to it:
 
 ```sh
-scripts/build 3 --extra-tree=/work/src/variants/broken-gate
-scripts/publish 3
+scripts/mkosi/build 3 --extra-tree=/work/src/variants/broken-gate
+scripts/mkosi/publish 3
 scripts/vm-ssh updatectl update
 scripts/vm-ssh systemctl reboot
 ```
@@ -114,7 +114,7 @@ The `extra-modules` extension merges, but `modprobe` doesn't find its modules: t
 To watch a stuck boot, publish an update whose UKI can't find its `/usr`. Renaming the `/usr` file gives the partition a UUID that doesn't match the UKI's `usrhash=`:
 
 ```sh
-scripts/publish 2
+scripts/mkosi/publish 2
 cd .state/updates
 mv demo_2.usr-arm64.*.raw demo_2.usr-arm64.00000000000000000000000000000bad.raw
 shasum -a 256 demo_* > SHA256SUMS
@@ -150,11 +150,11 @@ gcloud storage buckets update gs://$GCE_BUCKET --lifecycle-file lifecycle.json
 Then, with the workbench running:
 
 ```sh
-scripts/gce-build 1      # the Debian image, fetching updates from the public bucket
-scripts/gce-build 2
-scripts/gce-image 1      # upload it and create the image demo-1
-scripts/gce-updates 2    # publish version 2
-scripts/gce-vm 1         # start a c4a-standard-1 named demo, and print its IP
+scripts/mkosi/gce-build 1      # the Debian image, fetching updates from the public bucket
+scripts/mkosi/gce-build 2
+scripts/mkosi/gce-image 1      # upload it and create the image demo-1
+scripts/mkosi/gce-updates 2    # publish version 2
+scripts/mkosi/gce-vm 1         # start a c4a-standard-1 named demo, and print its IP
 ssh -i .state/keys/id_ed25519 root@<IP> /usr/lib/systemd/systemd-sysupdate update
 ```
 
@@ -183,22 +183,22 @@ The registry runs in the workbench and serves over plain HTTP. Its address is th
 The workbench needs a kernel with fs-verity, EROFS, VFAT and GPT support. c2vm's default kernel doesn't have them yet ([fcuny/c2vm#116](https://github.com/fcuny/c2vm/pull/116)). Until it does, pass a kernel built by that PR's CI in `KERNEL` (the directory with `boot/kernel`):
 
 ```sh
-KERNEL=path/to/arm64 scripts/bootc-workbench
+KERNEL=path/to/arm64 scripts/bootc/workbench
 ```
 
 Build version 1, install it on a fresh disk, and boot it. The first build compiles bootc, which takes about 6 minutes. A rebuild takes seconds.
 
 ```sh
-scripts/bootc-build 1
-scripts/bootc-install 1
-scripts/bootc-vm-start
+scripts/bootc/build 1
+scripts/bootc/install 1
+scripts/bootc/vm-start
 ```
 
 Each build is pushed as `:vN` and as `:latest`, and the installed host tracks `:latest`. Build version 2, then update and reboot:
 
 ```sh
 scripts/vm-wait
-scripts/bootc-build 2
+scripts/bootc/build 2
 scripts/vm-ssh bootc upgrade
 scripts/vm-ssh systemctl reboot
 scripts/vm-wait
@@ -212,7 +212,7 @@ scripts/vm-ssh bootc rollback
 scripts/vm-ssh systemctl reboot
 ```
 
-`scripts/bootc-vm-stop` powers off the VM and keeps its disk. `scripts/workbench-stop` stops the workbench, and its registry goes with it.
+`scripts/bootc/vm-stop` powers off the VM and keeps its disk. `scripts/workbench-stop` stops the workbench, and its registry goes with it.
 
 ### bootc on Google Cloud
 
@@ -225,8 +225,8 @@ gh workflow run bootc-image.yml -f version=1
 The package takes its visibility from this public repository, so hosts pull it without credentials. With the workbench running:
 
 ```sh
-scripts/bootc-gce-image 1   # install it on a disk, upload it and create the image bootc-demo-1
-scripts/bootc-gce-vm 1      # start a c4a-standard-1 named bootc-demo, and print its IP
+scripts/bootc/gce-image 1   # install it on a disk, upload it and create the image bootc-demo-1
+scripts/bootc/gce-vm 1      # start a c4a-standard-1 named bootc-demo, and print its IP
 ssh -i .state/keys/id_ed25519 root@<IP> bootc upgrade
 ```
 
@@ -234,7 +234,7 @@ The host tracks `ghcr.io`'s `:latest`. GCE has no SMBIOS credentials, and the im
 
 ### The sealed image
 
-`bootc/sealed/Containerfile` seals a published bootc image, following [bootc-sealed-images(7)](https://github.com/bootc-dev/bootc/blob/v1.17.5/docs/src/building/bootc-sealed-images.7.md). One UKI holds the kernel, the initramfs and a command line with the composefs digest of the image. The initramfs mounts the root only if its EROFS image has that digest, and fs-verity checks every file as it's read. The UKI and systemd-boot are signed, and on GCE the firmware trusts only `bootc/sealed/secureboot.crt`, so the machine boots this image and nothing else.
+`examples/sealed-demo/Containerfile` seals a published bootc image, following [bootc-sealed-images(7)](https://github.com/bootc-dev/bootc/blob/v1.17.5/docs/src/building/bootc-sealed-images.7.md). One UKI holds the kernel, the initramfs and a command line with the composefs digest of the image. The initramfs mounts the root only if its EROFS image has that digest, and fs-verity checks every file as it's read. The UKI and systemd-boot are signed, and on GCE the firmware trusts only `examples/sealed-demo/secureboot.crt`, so the machine boots this image and nothing else.
 
 The digest covers the image, not the host's state, so the image keeps no state it doesn't check:
 
@@ -251,11 +251,11 @@ How the image is built:
 
 The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval. `base` picks the bootc image to seal, when it isn't the same version.
 
-The **bootc test** workflow runs on pull requests (`scripts/bootc-test-sealed`). It builds, seals and installs the image on both architectures, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install. The compiled bootc is cached between runs, until its build steps or the Debian image change. The workflows that publish images always compile it.
+The **bootc test** workflow runs on pull requests (`scripts/bootc/test-sealed`). It builds, seals and installs the image on both architectures, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install. The compiled bootc is cached between runs, until its build steps or the Debian image change. The workflows that publish images always compile it.
 
 #### Run it on GCE
 
-These steps use your own keys, in a fork of this repository. The image trusts the certificate and the SSH CA committed under `bootc/sealed/`, so a fork has to replace them before it can boot or log in. You need the requirements above, the workbench running (`scripts/bootc-workbench`, which also makes `.state/keys/id_ed25519`), and a GCP project set up as in [On Google Cloud](#on-google-cloud). Point the scripts at your fork's registry:
+These steps use your own keys, in a fork of this repository. The image trusts the certificate and the SSH CA committed under `examples/sealed-demo/`, so a fork has to replace them before it can boot or log in. You need the requirements above, the workbench running (`scripts/bootc/workbench`, which also makes `.state/keys/id_ed25519`), and a GCP project set up as in [On Google Cloud](#on-google-cloud). Point the scripts at your fork's registry:
 
 ```sh
 export BOOTC_REGISTRY=ghcr.io/<you>/os-images
@@ -266,18 +266,18 @@ export BOOTC_REGISTRY=ghcr.io/<you>/os-images
 ```sh
 mkdir -p .state/secureboot
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=my sealed image Secure Boot key" \
-    -keyout .state/secureboot/sealed.key -out bootc/sealed/secureboot.crt
+    -keyout .state/secureboot/sealed.key -out examples/sealed-demo/secureboot.crt
 openssl genrsa -out .state/secureboot/pcr.key 2048
-openssl rsa -in .state/secureboot/pcr.key -pubout -out bootc/sealed/pcr-signing.pem
+openssl rsa -in .state/secureboot/pcr.key -pubout -out examples/sealed-demo/pcr-signing.pem
 chmod 600 .state/secureboot/*.key
 ```
 
-Logins use an SSH certificate. Make a CA, give the login key a certificate for root, and ship the CA's public key in the image. `scripts/build` makes the same CA for the mkosi image, and the first line keeps it if it exists:
+Logins use an SSH certificate. Make a CA, give the login key a certificate for root, and ship the CA's public key in the image. `scripts/mkosi/build` makes the same CA for the mkosi image, and the first line keeps it if it exists:
 
 ```sh
 [ -f .state/keys/ssh-user-ca ] || ssh-keygen -t ed25519 -N '' -C os-images-demo-ca -f .state/keys/ssh-user-ca
 ssh-keygen -s .state/keys/ssh-user-ca -I os-images-demo -n root -V +52w .state/keys/id_ed25519.pub
-cp .state/keys/ssh-user-ca.pub bootc/sealed/rootfs/usr/share/demo/ssh-user-ca.pub
+cp .state/keys/ssh-user-ca.pub examples/sealed-demo/rootfs/usr/share/demo/ssh-user-ca.pub
 ```
 
 Commit the three public files and push them to `main`.
@@ -299,15 +299,15 @@ gh secret set PCR_SIGNING_KEY --env secureboot < .state/secureboot/pcr.key
 ```sh
 gh workflow run bootc-image.yml -f version=1
 gh workflow run bootc-sealed-image.yml -f version=1
-SEALED=1 scripts/bootc-gce-image 1   # the image bootc-sealed-1, with your certificate as PK, KEK and db
-SEALED=1 scripts/bootc-gce-vm 1      # a c4a-standard-1 named bootc-sealed, with Secure Boot on, on a 20G disk
+SEALED=1 scripts/bootc/gce-image 1   # the image bootc-sealed-1, with your certificate as PK, KEK and db
+SEALED=1 scripts/bootc/gce-vm 1      # a c4a-standard-1 named bootc-sealed, with Secure Boot on, on a 20G disk
 ```
 
 For an x86 machine, add `ARCH=amd64`. It boots an e2-micro, which fits GCP's free tier in `us-west1`, `us-central1` and `us-east1`. The disk comes from the sealed image workflow, which keeps it for 7 days, so this needs `gh` and no workbench:
 
 ```sh
-SEALED=1 ARCH=amd64 scripts/bootc-gce-image 1   # the image bootc-sealed-1-amd64
-SEALED=1 ARCH=amd64 scripts/bootc-gce-vm 1      # an e2-micro named bootc-sealed-amd64
+SEALED=1 ARCH=amd64 scripts/bootc/gce-image 1   # the image bootc-sealed-1-amd64
+SEALED=1 ARCH=amd64 scripts/bootc/gce-vm 1      # an e2-micro named bootc-sealed-amd64
 ```
 
 **4. Check it.** ssh finds the certificate next to the key:
@@ -340,7 +340,7 @@ gcloud compute instances create bootc-sealed-other --project $GCE_PROJECT --zone
     --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring
 ```
 
-A refused boot leaves nothing in the journal: it lives on the `/var` that didn't open. The serial console shows that `/var` didn't mount, but not why. To see the TPM's answer there, build a test image with `kargs = ["systemd.journald.forward_to_console=1"]` in `bootc/sealed/rootfs/usr/lib/bootc/kargs.d/`.
+A refused boot leaves nothing in the journal: it lives on the `/var` that didn't open. The serial console shows that `/var` didn't mount, but not why. To see the TPM's answer there, build a test image with `kargs = ["systemd.journald.forward_to_console=1"]` in `examples/sealed-demo/rootfs/usr/lib/bootc/kargs.d/`.
 
 **6. Clean up.** A VM whose firmware refuses its boot program resets in a loop, and keeps running and billing until you stop it.
 

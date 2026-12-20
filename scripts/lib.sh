@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # shellcheck shell=sh disable=SC2034
-# Shared by the scripts in this directory. Local state (keys, builds, the VM disk) lives in .state/.
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# Shared by the scripts here, in mkosi/ and in bootc/. Local state (keys, builds, the VM disk) lives in .state/.
+ROOT=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 STATE=$ROOT/.state
 KEY=$STATE/keys/id_ed25519
 SSH_OPTS="-q -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ControlMaster=no -o ControlPath=none"

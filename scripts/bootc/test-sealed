@@ -1,0 +1,185 @@
+#!/bin/bash
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# test-sealed OUT: build the bootc image and seal it with throwaway keys, install it on a disk, and
+# boot it in qemu with Secure Boot and a TPM. Runs as root on Linux (see .github/workflows/bootc-test.yml).
+#
+# The VM looks like an e2-micro: 1 GB of memory, a virtio-scsi disk. The test checks that
+# - Secure Boot is on with our key, /var is encrypted, and no unit failed
+# - /var unlocks again after a reboot, and after an update to a new image
+# - firmware that trusts another key refuses to boot the disk
+# On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
+#
+# OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
+#
+# Compiling bootc takes most of the time. BOOTC_CACHE names a file that keeps the result: the test uses
+# it if it exists, and makes it if not. The caller decides when it's too old.
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: $0 OUT" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$1"; out=$(cd "$1" && pwd)
+work=$(mktemp -d)
+port=2222
+# 10.0.2.2 is the host, as the VM sees it through qemu's user network.
+target=10.0.2.2:5000/debian-bootc-sealed:latest
+
+qemu_pid='' swtpm_pid='' console=''
+cleanup() {
+    [ -z "$qemu_pid" ] || kill "$qemu_pid" 2>/dev/null || true
+    [ -z "$swtpm_pid" ] || kill "$swtpm_pid" 2>/dev/null || true
+    podman rm -f test-registry >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+step() { printf '\n== %s (%ds)\n' "$1" "$SECONDS"; }
+fail() { echo "FAILED: $1" >&2; [ ! -f "$console" ] || tail -60 "$console" >&2; exit 1; }
+
+step "Making throwaway keys"
+cp -r "$root/images/base" "$work/base"
+cp -r "$root/examples/sealed-demo" "$work/sealed"
+sealed=$work/sealed
+for name in ours other; do
+    openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $name/" \
+        -keyout "$work/$name.key" -out "$work/$name.crt" 2>/dev/null
+done
+cp "$work/ours.crt" "$sealed/secureboot.crt"
+cp "$work/ours.crt" "$out/secureboot.crt"
+openssl genrsa -out "$work/pcr.key" 2048 2>/dev/null
+openssl rsa -in "$work/pcr.key" -pubout -out "$sealed/pcr-signing.pem" 2>/dev/null
+ssh-keygen -q -t ed25519 -N '' -f "$work/ca"
+ssh-keygen -q -t ed25519 -N '' -f "$work/id"
+ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
+# Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
+cat "$work/ca.pub" >> "$sealed/rootfs/usr/share/demo/ssh-user-ca.pub"
+
+step "Getting bootc"
+bootc_image=localhost/bootc-compiled:latest
+if [ -n "${BOOTC_CACHE:-}" ] && [ -f "$BOOTC_CACHE" ]; then
+    podman load -q -i "$BOOTC_CACHE"
+else
+    podman build --target builder -t "$bootc_image" "$work/base" > "$out/build-bootc.log" 2>&1 ||
+        { tail -40 "$out/build-bootc.log" >&2; fail "compiling bootc"; }
+    [ -z "${BOOTC_CACHE:-}" ] || podman save -q --format oci-archive -o "$BOOTC_CACHE" "$bootc_image"
+fi
+
+build() { # VERSION
+    step "Building version $1"
+    podman build --no-hostname --no-hosts \
+        --build-arg BOOTC_FROM="$bootc_image" \
+        --build-arg IMAGE_VERSION="$1" --build-arg REGISTRY=10.0.2.2:5000 \
+        -t "localhost/debian-bootc:v$1" "$work/base" > "$out/build-v$1.log" 2>&1 ||
+        { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
+    step "Sealing version $1"
+    podman build --no-hostname --no-hosts --build-arg BASE="localhost/debian-bootc:v$1" \
+        --secret id=secureboot_key,src="$work/ours.key" --secret id=pcr_key,src="$work/pcr.key" \
+        -t "localhost/debian-bootc-sealed:v$1" "$sealed" > "$out/seal-v$1.log" 2>&1 ||
+        { tail -40 "$out/seal-v$1.log" >&2; fail "sealing version $1"; }
+}
+
+build 1
+step "Installing version 1"
+"$root/scripts/bootc/install-disk" localhost/debian-bootc-sealed:v1 "$target" "$out/disk.raw" \
+    > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }
+
+if [ "$(uname -m)" != x86_64 ]; then
+    step "Installed. No KVM for this architecture in CI, so no boot"
+    exit 0
+fi
+
+build 2
+step "Publishing version 2"
+podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2 >/dev/null
+podman push -q --tls-verify=false localhost/debian-bootc-sealed:v2 localhost:5000/debian-bootc-sealed:latest
+
+# The first boot makes /var in the space past the image's 10G.
+cp --sparse=always "$out/disk.raw" "$work/disk.raw"
+truncate -s 20G "$work/disk.raw"
+guid=$(cat /proc/sys/kernel/random/uuid)
+for name in ours other; do
+    virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.fd --output "$work/$name.fd" --secure-boot \
+        --set-pk "$guid" "$work/$name.crt" --add-kek "$guid" "$work/$name.crt" --add-db "$guid" "$work/$name.crt" \
+        >/dev/null 2>&1
+done
+
+start_vm() { # KEY: boot with firmware that trusts ours or other
+    console=$out/console-$1.log
+    mkdir -p "$work/tpm"
+    swtpm socket --tpm2 --terminate --tpmstate dir="$work/tpm" --ctrl type=unixio,path="$work/tpm.sock" &
+    swtpm_pid=$!
+    qemu-system-x86_64 -machine q35,smm=on,accel=kvm -cpu host -smp 2 -m 1024 \
+        -global driver=cfi.pflash01,property=secure,value=on \
+        -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+        -drive if=pflash,format=raw,unit=1,file="$work/$1.fd" \
+        -chardev socket,id=tpm,path="$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
+        -device virtio-scsi-pci -drive if=none,id=hd,format=raw,file="$work/disk.raw" -device scsi-hd,drive=hd \
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-rng-pci \
+        -uuid "$guid" -display none -serial file:"$console" &
+    qemu_pid=$!
+}
+stop_vm() {
+    kill "$qemu_pid"; wait "$qemu_pid" 2>/dev/null || true
+    wait "$swtpm_pid" 2>/dev/null || true
+    qemu_pid='' swtpm_pid=''
+}
+vm() {
+    ssh -q -i "$work/id" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=3 -o ServerAliveInterval=5 root@127.0.0.1 "$@"
+}
+boot_id() { vm cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+wait_boot() { # OLD_BOOT_ID: wait for a boot other than that one to finish
+    local id deadline=$((SECONDS + 180))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        if id=$(boot_id) && [ -n "$id" ] && [ "$id" != "$1" ]; then
+            vm systemctl is-system-running --wait >/dev/null || true
+            return 0
+        fi
+        kill -0 "$qemu_pid" 2>/dev/null || fail "qemu stopped"
+        sleep 1
+    done
+    fail "the VM didn't boot"
+}
+reboot_vm() {
+    local id; id=$(boot_id)
+    vm systemctl reboot || true
+    wait_boot "$id"
+}
+check() { # VERSION
+    local failed
+    vm bootctl status 2>/dev/null | grep -q 'Secure Boot: enabled (user)' || fail "Secure Boot isn't enabled"
+    [ "$(vm findmnt -no SOURCE /var)" = /dev/mapper/var ] || fail "/var isn't the encrypted volume"
+    [ "$(vm cat /usr/lib/demo-version)" = "$1" ] || fail "not running version $1"
+    failed=$(vm systemctl --failed --plain --no-legend)
+    [ -z "$failed" ] || fail "failed units: $failed"
+    vm 'systemd-analyze time | head -1; free -m'
+}
+
+step "Booting version 1"
+start_vm ours
+wait_boot ''
+check 1
+vm 'echo kept > /var/lib/marker'
+
+step "Rebooting"
+reboot_vm
+check 1
+[ "$(vm cat /var/lib/marker)" = kept ] || fail "/var lost its files in a reboot"
+
+step "Updating to version 2"
+vm 'systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
+    > "$out/upgrade.log" 2>&1 || { cat "$out/upgrade.log" >&2; fail "bootc upgrade"; }
+tail -12 "$out/upgrade.log"
+reboot_vm
+check 2
+[ "$(vm cat /var/lib/marker)" = kept ] || fail "/var lost its files in an update"
+stop_vm
+
+step "Booting with firmware that trusts another key"
+start_vm other
+deadline=$((SECONDS + 60)) refused=''
+while [ "$SECONDS" -lt "$deadline" ] && [ -z "$refused" ]; do
+    ! grep -aqisE 'access denied|security violation' "$console" || refused=yes
+    ! boot_id >/dev/null || fail "the firmware booted an image signed with a key it doesn't trust"
+    sleep 1
+done
+[ -n "$refused" ] || fail "the firmware never said it refused the image"
+stop_vm
+step "All checks passed"

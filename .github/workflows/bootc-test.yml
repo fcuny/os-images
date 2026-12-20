@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Build, seal and install the bootc image on both architectures, with throwaway
-# keys, and boot it with Secure Boot and a TPM on amd64 (scripts/bootc-test-sealed).
+# keys, and boot it with Secure Boot and a TPM on amd64 (scripts/bootc/test-sealed).
 #
 # The compiled bootc is cached. A pull request can read main's cache, but not
 # another pull request's, so this also runs on main. The workflows that publish
@@ -10,16 +10,18 @@ name: bootc test
 on:
   pull_request:
     paths:
-      - bootc/**
-      - scripts/bootc-install-disk
-      - scripts/bootc-test-sealed
+      - images/base/**
+      - examples/sealed-demo/**
+      - scripts/bootc/install-disk
+      - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
   push:
     branches: [main]
     paths:
-      - bootc/**
-      - scripts/bootc-install-disk
-      - scripts/bootc-test-sealed
+      - images/base/**
+      - examples/sealed-demo/**
+      - scripts/bootc/install-disk
+      - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
   workflow_dispatch:
 
@@ -59,7 +61,7 @@ jobs:
       - name: Work out the cache key
         id: key
         run: |
-          steps=$(sed '/^FROM scratch AS builder$/q' bootc/Containerfile | sha256sum | cut -c1-16)
+          steps=$(sed '/^FROM scratch AS builder$/q' images/base/Containerfile | sha256sum | cut -c1-16)
           base=$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/debian:forky | cut -d: -f2 | cut -c1-16)
           echo "key=bootc-${{ matrix.arch }}-$steps-$base" >> "$GITHUB_OUTPUT"
 
@@ -71,7 +73,7 @@ jobs:
       - name: Test
         run: |
           mkdir -p "$RUNNER_TEMP/bootc-cache"
-          sudo BOOTC_CACHE="$RUNNER_TEMP/bootc-cache/bootc.tar" scripts/bootc-test-sealed "$RUNNER_TEMP/out"
+          sudo BOOTC_CACHE="$RUNNER_TEMP/bootc-cache/bootc.tar" scripts/bootc/test-sealed "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE
