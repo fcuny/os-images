@@ -24,12 +24,15 @@ FROM ${BASE} AS rootfs
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
     apt-get clean && rm -rf /var/lib/apt /var/cache/apt /var/log/*
-COPY rootfs/ /
 # No boot keeps the last one's /etc (setup-root-conf.toml). The base image's
 # "uninitialized" would make each one a first boot, with a new machine ID
-# and presets applied again. With an empty file, systemd makes the ID at
-# boot without a first boot: on a VM, from the VM's UUID.
-RUN : > /etc/machine-id
+# and presets applied again. With the empty /etc/machine-id in rootfs,
+# systemd makes the ID at boot without a first boot: on a VM, from the VM's
+# UUID.
+# Don't change /etc in a RUN after this: podman 5.7 can leave the directory
+# itself out of the layer. Its time is then different in the build and in the
+# pulled image, and so is the digest, and bootc refuses to install the image.
+COPY rootfs/ /
 # dracut copies /root into the initramfs. Here /root is a link to
 # var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
 # link whose target is missing: it reports an error and goes on without
