@@ -69,9 +69,8 @@ build() { # VERSION
         -t "localhost/debian-bootc:v$1" "$work/base" > "$out/build-v$1.log" 2>&1 ||
         { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
     step "Sealing version $1"
-    podman build --no-hostname --no-hosts --build-arg BASE="localhost/debian-bootc:v$1" \
-        --secret id=secureboot_key,src="$work/ours.key" --secret id=pcr_key,src="$work/pcr.key" \
-        -t "localhost/debian-bootc-sealed:v$1" "$sealed" > "$out/seal-v$1.log" 2>&1 ||
+    "$root/scripts/bootc/seal" "$sealed" "localhost/debian-bootc:v$1" "localhost/debian-bootc-sealed:v$1" \
+        "$work/ours.key" "$work/pcr.key" > "$out/seal-v$1.log" 2>&1 ||
         { tail -40 "$out/seal-v$1.log" >&2; fail "sealing version $1"; }
 }
 

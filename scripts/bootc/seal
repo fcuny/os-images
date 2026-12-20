@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# seal DIR BASE TAG SECUREBOOT_KEY PCR_KEY [BUILD-ARGS...]: build the image in DIR on top of the bootc
+# image BASE, and seal it as TAG (sealing/Containerfile). DIR holds the public halves of the two private
+# keys, secureboot.crt and pcr-signing.pem. BUILD-ARGS go to the first of the two builds.
+# Runs podman on Linux, on a machine of the image's architecture.
+set -eu
+[ $# -ge 5 ] || { echo "usage: $0 DIR BASE TAG SECUREBOOT_KEY PCR_KEY [BUILD-ARGS...]" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/../.." && pwd)
+dir=$1 base=$2 tag=$3 key=$4 pcr_key=$5
+shift 5
+# The Containerfiles remove /etc/hostname, which podman bind-mounts into RUN steps unless told not to.
+podman build --no-hostname --no-hosts --build-arg BASE="$base" "$@" -t "$tag-unsealed" "$dir"
+podman build --no-hostname --no-hosts --build-arg BASE="$tag-unsealed" --build-context keys="$dir" \
+    --secret id=secureboot_key,src="$key" --secret id=pcr_key,src="$pcr_key" \
+    -t "$tag" "$root/sealing"

@@ -1,81 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Seals a published debian-bootc image: one signed UKI holds the kernel, the
-# initramfs and a command line that names the composefs digest of the image.
-# With the signing certificate enrolled as the firmware's only key, the
-# machine boots this image and nothing else. See bootc-sealed-images(7).
-#
-# The TPM releases the key to /var only to a UKI whose boot measurements the
-# PCR key signed. Build with both private keys as build secrets; their public
-# halves are secureboot.crt and pcr-signing.pem:
-#   podman build --secret id=secureboot_key,src=KEY --secret id=pcr_key,src=PCRKEY \
-#       --build-arg BASE=ghcr.io/fcuny/os-images/debian-bootc:vN .
+# The demo image before it's sealed: a published debian-bootc image, with an
+# /etc that starts afresh on every boot, and an sshd that works with it.
+# sealing/Containerfile seals it, with the keys whose public halves are here
+# (scripts/bootc/seal).
 
 ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
-
-FROM ${BASE} AS rootfs
-# systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
-# brings the TPM libraries that systemd loads when it needs them. The base
-# image's initramfs was built without it, so build it again.
-# systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
-RUN apt-get update -q && \
-    apt-get install -y -q --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
-    apt-get clean && rm -rf /var/lib/apt /var/cache/apt /var/log/*
+FROM ${BASE}
 COPY rootfs/ /
-# Every boot starts /etc afresh (setup-root-conf.toml). The base image's
-# "uninitialized" would make each one a first boot, with a new machine ID
-# and presets applied again. With an empty file, systemd makes the ID at
-# boot without a first boot: on a VM, from the VM's UUID.
-RUN : > /etc/machine-id
-# dracut copies /root into the initramfs. Here /root is a link to
-# var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
-# link whose target is missing: it reports an error and goes on without
-# /root. The base image ran dracut before it made the link.
-RUN kver=$(ls /usr/lib/modules) && \
-    mkdir /var/roothome && \
-    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
-    rmdir /var/roothome
-
-# The signing tools stay out of the host image.
-FROM rootfs AS tools
-RUN apt-get update -q && \
-    apt-get install -y -q --no-install-recommends systemd-ukify sbsigntool && \
-    apt-get clean
-
-# The firmware loads systemd-boot first, so it needs a signature too.
-# bootctl, which bootc install runs, installs a .signed loader in place of
-# the unsigned one beside it. The loader's name ends in the architecture, as
-# UEFI spells it: systemd-bootaa64.efi or systemd-bootx64.efi.
-FROM tools AS signed-boot
-RUN --mount=type=secret,id=secureboot_key --mount=type=bind,source=secureboot.crt,target=/run/secureboot.crt \
-    mkdir /out && \
-    case $(dpkg --print-architecture) in arm64) efi=aa64;; amd64) efi=x64;; esac && \
-    sbsign --key /run/secrets/secureboot_key --cert /run/secureboot.crt \
-        --output "/out/systemd-boot$efi.efi.signed" "/usr/lib/systemd/boot/efi/systemd-boot$efi.efi"
-
-# The kernel and the initramfs move to /kernel: from now on they only live in the UKI.
-FROM rootfs AS split
-COPY --from=signed-boot /out/ /usr/lib/systemd/boot/efi/
-RUN mkdir /kernel && bootc container split-kernel-and-rootfs --rootfs / --output /kernel
-
-# bootc container ukify computes the composefs digest of the tree in /target,
-# adds the kernel arguments from kargs.d, and runs ukify with the rest.
-# ukify also predicts PCR 11 at the end of each listed boot phase, and signs
-# the values with the PCR key. /var unlocks at the end of the initramfs,
-# before the system's own phases extend PCR 11 again. The UKI carries the
-# signature and the key's public half (pcr-signing.pem).
-FROM tools AS uki
-RUN --mount=type=bind,from=split,target=/target \
-    --mount=type=secret,id=secureboot_key --mount=type=bind,source=secureboot.crt,target=/run/secureboot.crt \
-    --mount=type=secret,id=pcr_key --mount=type=bind,source=pcr-signing.pem,target=/run/pcr-signing.pem \
-    mkdir /out && kver=$(ls /target/kernel) && \
-    bootc container ukify --rootfs /target --kernel-dir /target/kernel/"$kver" -- \
-        --output /out/"$kver".efi --signtool sbsign \
-        --secureboot-private-key /run/secrets/secureboot_key \
-        --secureboot-certificate /run/secureboot.crt \
-        --pcr-banks sha256 --phases enter-initrd:leave-initrd \
-        --pcr-private-key /run/secrets/pcr_key --pcr-public-key /run/pcr-signing.pem
-
-# The digest covers every file outside /boot, so the UKI can go in /boot.
-FROM split
-COPY --from=uki /out/ /boot/EFI/Linux/
-RUN bootc container lint

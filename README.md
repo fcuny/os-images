@@ -9,6 +9,7 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the sealed one builds on | arm64, amd64 |
 | [`examples/sealed-demo`](examples/sealed-demo/README.md) | The bootc image, sealed: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | arm64, amd64 |
 | [`examples/mkosi`](examples/mkosi/README.md) | Fedora or Debian built with [mkosi](https://github.com/systemd/mkosi): two `/usr` slots, automatic rollback, and system extensions | arm64 |
+| [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one | |
 | [`scripts`](scripts/README.md) | The scripts that build and boot them, and what they need | macOS on Apple silicon |
 
 To try one on a Mac, check the [requirements](scripts/README.md#requirements), then follow the walkthrough for [bootc](images/base/README.md#walkthrough) or [mkosi](examples/mkosi/README.md#walkthrough). The sealed image [runs on Google Cloud](examples/sealed-demo/README.md#run-it-on-gce).
