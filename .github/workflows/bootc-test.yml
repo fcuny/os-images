@@ -12,6 +12,7 @@ on:
     paths:
       - images/base/**
       - examples/sealed-demo/**
+      - '!**/README.md'
       - scripts/bootc/install-disk
       - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
@@ -20,6 +21,7 @@ on:
     paths:
       - images/base/**
       - examples/sealed-demo/**
+      - '!**/README.md'
       - scripts/bootc/install-disk
       - scripts/bootc/test-sealed
       - .github/workflows/bootc-test.yml
