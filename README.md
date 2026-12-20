@@ -251,7 +251,7 @@ How the image is built:
 
 The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval. `base` picks the bootc image to seal, when it isn't the same version.
 
-The **bootc test** workflow runs on pull requests (`scripts/bootc-test-sealed`). It builds, seals and installs the image on both architectures, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install.
+The **bootc test** workflow runs on pull requests (`scripts/bootc-test-sealed`). It builds, seals and installs the image on both architectures, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install. The compiled bootc is cached between runs, until its build steps or the Debian image change. The workflows that publish images always compile it.
 
 #### Run it on GCE
 

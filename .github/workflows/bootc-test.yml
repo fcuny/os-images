@@ -1,10 +1,21 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Build, seal and install the bootc image on both architectures, with throwaway
 # keys, and boot it with Secure Boot and a TPM on amd64 (scripts/bootc-test-sealed).
+#
+# The compiled bootc is cached. A pull request can read main's cache, but not
+# another pull request's, so this also runs on main. The workflows that publish
+# images don't use the cache: they compile bootc themselves.
 name: bootc test
 
 on:
   pull_request:
+    paths:
+      - bootc/**
+      - scripts/bootc-install-disk
+      - scripts/bootc-test-sealed
+      - .github/workflows/bootc-test.yml
+  push:
+    branches: [main]
     paths:
       - bootc/**
       - scripts/bootc-install-disk
@@ -43,8 +54,24 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
 
+      # A new key, so a new build, when the Containerfile changes up to the end of
+      # the compile stage, or when Debian publishes a new forky image.
+      - name: Work out the cache key
+        id: key
+        run: |
+          steps=$(sed '/^FROM scratch AS builder$/q' bootc/Containerfile | sha256sum | cut -c1-16)
+          base=$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/debian:forky | cut -d: -f2 | cut -c1-16)
+          echo "key=bootc-${{ matrix.arch }}-$steps-$base" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bootc-cache
+          key: ${{ steps.key.outputs.key }}
+
       - name: Test
-        run: sudo scripts/bootc-test-sealed "$RUNNER_TEMP/out"
+        run: |
+          mkdir -p "$RUNNER_TEMP/bootc-cache"
+          sudo BOOTC_CACHE="$RUNNER_TEMP/bootc-cache/bootc.tar" scripts/bootc-test-sealed "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE
