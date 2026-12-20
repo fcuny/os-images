@@ -1,0 +1,2 @@
+// Only install what a package depends on, here and in images built FROM this one.
+APT::Install-Recommends "false";
