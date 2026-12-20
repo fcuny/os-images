@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Seal a published bootc image (bootc/sealed/Containerfile) and publish it to
-# ghcr.io as debian-bootc-sealed:vVERSION and :latest.
+# ghcr.io as debian-bootc-sealed:vVERSION and :latest, for arm64 and amd64.
+# The amd64 image is also installed on a disk, for scripts/bootc-gce-image.
 #
-# The job runs in the secureboot environment, which needs a reviewer's
-# approval before the job starts. It holds two keys as secrets:
+# The build jobs run in the secureboot environment, which needs a reviewer's
+# approval before they start. It holds two keys as secrets:
 # SECUREBOOT_KEY (certificate bootc/sealed/secureboot.crt) signs what the
 # firmware boots, and PCR_SIGNING_KEY (public key bootc/sealed/pcr-signing.pem)
 # signs the boot measurements that unlock /var.
@@ -23,15 +24,24 @@ permissions:
   contents: read
   packages: write
 
+env:
+  VERSION: ${{ inputs.version }}
+  BASE_VERSION: ${{ inputs.base || inputs.version }}
+  BASE: ghcr.io/${{ github.repository }}/debian-bootc
+  IMAGE: ghcr.io/${{ github.repository }}/debian-bootc-sealed
+
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    name: build (${{ matrix.arch }})
     environment: secureboot
-    env:
-      VERSION: ${{ inputs.version }}
-      BASE_VERSION: ${{ inputs.base || inputs.version }}
-      BASE: ghcr.io/${{ github.repository }}/debian-bootc
-      IMAGE: ghcr.io/${{ github.repository }}/debian-bootc-sealed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,12 +74,51 @@ jobs:
               --build-arg BASE="$BASE:v$BASE_VERSION" \
               --secret id=secureboot_key,src="$key" --secret id=pcr_key,src="$pcr_key" \
               --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
-              -t "$IMAGE:v$VERSION" -t "$IMAGE:latest" .
+              -t "$IMAGE:v$VERSION-${{ matrix.arch }}" .
 
       - name: Push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          podman push "$IMAGE:v$VERSION"
-          podman push "$IMAGE:latest"
+          podman push "$IMAGE:v$VERSION-${{ matrix.arch }}"
+
+  # Runs once both images are published, so a version always has both.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish one name for both architectures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman manifest create both "docker://$IMAGE:v$VERSION-arm64" "docker://$IMAGE:v$VERSION-amd64"
+          podman manifest push --all both "docker://$IMAGE:v$VERSION"
+          podman manifest push --all both "docker://$IMAGE:latest"
+
+  # bootc install runs the image's own bootc, so it needs an amd64 machine: the
+  # workbench on an Apple silicon Mac only installs arm64 images.
+  disk:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
+      - name: Install on a disk
+        run: |
+          sudo podman pull -q "$IMAGE:v$VERSION"
+          sudo scripts/bootc-install-disk "$IMAGE:v$VERSION" "$IMAGE:latest" "$RUNNER_TEMP/disk.raw"
+          sudo tar --format=oldgnu -Sczf "$RUNNER_TEMP/disk.tar.gz" -C "$RUNNER_TEMP" disk.raw
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bootc-sealed-${{ inputs.version }}-amd64
+          path: ${{ runner.temp }}/disk.tar.gz
+          retention-days: 7
+          compression-level: 0

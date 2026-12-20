@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # A Debian forky bootc image, built from scratch, for the composefs backend.
+# It builds for arm64 and amd64, on a machine of the same architecture.
 # Debian doesn't package bootc, so the first stage builds it from a pinned tag.
 
 ARG BOOTC_VERSION=v1.17.5
@@ -25,7 +26,7 @@ COPY --from=builder /output/ /
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
-        linux-image-cloud-arm64 dracut \
+        "linux-image-cloud-$(dpkg --print-architecture)" dracut \
         libostree-1-1 composefs skopeo podman zstd \
         e2fsprogs dosfstools fdisk util-linux \
         openssh-server ca-certificates iproute2 less && \

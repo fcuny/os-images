@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Build, seal and install the bootc image on both architectures, with throwaway
+# keys, and boot it with Secure Boot and a TPM on amd64 (scripts/bootc-test-sealed).
+name: bootc test
+
+on:
+  pull_request:
+    paths:
+      - bootc/**
+      - scripts/bootc-install-disk
+      - scripts/bootc-test-sealed
+      - .github/workflows/bootc-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.arch }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install qemu, the firmware and a software TPM
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
+
+      - name: Test
+        run: sudo scripts/bootc-test-sealed "$RUNNER_TEMP/out"
+
+      # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
+      - name: Pack the disk for GCE
+        if: matrix.arch == 'amd64'
+        run: sudo tar --format=oldgnu -Sczf "$RUNNER_TEMP/disk.tar.gz" -C "$RUNNER_TEMP/out" disk.raw
+
+      # The private halves of the keys are gone with the test: this disk never gets an update.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.arch == 'amd64'
+        with:
+          name: bootc-sealed-test-amd64
+          path: |
+            ${{ runner.temp }}/disk.tar.gz
+            ${{ runner.temp }}/out/secureboot.crt
+          retention-days: 3
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/*.log
+          retention-days: 7

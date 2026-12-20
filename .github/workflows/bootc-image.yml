@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Build the bootc image at a version and publish it to ghcr.io as :vVERSION and :latest.
+# Build the bootc image at a version, for arm64 and amd64, and publish it to ghcr.io as
+# :vVERSION and :latest. Each names both images, and a host pulls the one for its architecture.
 # Hosts installed from it track :latest. The package takes its visibility from
 # this public repository, so they pull it without credentials.
 name: bootc image
@@ -15,13 +16,21 @@ permissions:
   contents: read
   packages: write
 
+env:
+  VERSION: ${{ inputs.version }}
+  IMAGE: ghcr.io/${{ github.repository }}/debian-bootc
+
 jobs:
   build:
-    # The image is arm64, like the laptop VM and GCE's C4A machines.
-    runs-on: ubuntu-24.04-arm
-    env:
-      VERSION: ${{ inputs.version }}
-      IMAGE: ghcr.io/${{ github.repository }}/debian-bootc
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    name: build (${{ matrix.arch }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,12 +53,25 @@ jobs:
           podman build --no-hostname --no-hosts \
               --build-arg IMAGE_VERSION="$VERSION" \
               --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
-              -t "$IMAGE:v$VERSION" -t "$IMAGE:latest" .
+              -t "$IMAGE:v$VERSION-${{ matrix.arch }}" .
 
       - name: Push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          podman push "$IMAGE:v$VERSION"
-          podman push "$IMAGE:latest"
+          podman push "$IMAGE:v$VERSION-${{ matrix.arch }}"
+
+  # Runs once both images are published, so a version always has both.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish one name for both architectures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman manifest create both "docker://$IMAGE:v$VERSION-arm64" "docker://$IMAGE:v$VERSION-amd64"
+          podman manifest push --all both "docker://$IMAGE:v$VERSION"
+          podman manifest push --all both "docker://$IMAGE:latest"

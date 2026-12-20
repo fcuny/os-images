@@ -129,7 +129,7 @@ The Debian variant boots on a C4A machine (Google Axion, arm64), and updates fro
 | Variable | Default | What it is |
 |---|---|---|
 | `GCE_PROJECT` | `os-images-515517` | the project |
-| `GCE_ZONE` | `us-west1-a` | a zone with C4A machines |
+| `GCE_ZONE` | `us-west1-a` | a zone with C4A machines, or any zone for the amd64 image |
 | `GCE_BUCKET` | `os-images-515517-images` | a private bucket for the image upload |
 | `GCE_UPDATES_BUCKET` | none | a public bucket for the mkosi image's update files (Cloud Storage can't make one folder of a bucket public) |
 
@@ -162,7 +162,7 @@ Debian testing has no `updatectl`, so call `systemd-sysupdate` directly. Delete 
 
 ## The bootc image
 
-The image is Debian testing (forky) for arm64, built as a container image with podman, and installed and updated with bootc v1.17.5 on its composefs backend.
+The image is Debian testing (forky) for arm64 and amd64, built as a container image with podman, and installed and updated with bootc v1.17.5 on its composefs backend.
 
 - Nobody publishes a Debian bootc base image, so the `Containerfile` builds one from `debian:forky`. Debian doesn't package bootc either: the first stage builds it from its git tag.
 - An empty `/usr/lib/composefs/setup-root-conf.toml` marks the image for the composefs backend, and dracut adds bootc's module to the initramfs. The kernel and the initramfs live in `/usr/lib/modules/<version>/`, where bootc looks for them.
@@ -173,6 +173,7 @@ The image is Debian testing (forky) for arm64, built as a container image with p
 - dpkg's database lives in the image, at `/usr/lib/sysimage/dpkg`, with a link from `/var/lib/dpkg`. In `/var`, which bootc only unpacks at install, it would describe the installed version after an update. In the image, `dpkg -l` lists what the booted version ships, read-only, and images built `FROM` this one can use `apt`.
 - Automatic updates are off. bootc's preset enables `bootc-fetch-apply-updates.timer`, systemd applies presets on a host's first boot, and the image's own preset (`80-demo.preset`) disables it.
 - Each host makes its own machine ID and SSH host keys on its first boot. Installing the packages made both in the image, so the build removes them and leaves `/etc/machine-id` as `uninitialized`.
+- The same files build both architectures. The kernel package, the boot loader's name and the TPM libraries' directory follow the machine that builds, and `kargs.d` has one serial console file per architecture. The workbench only builds arm64, so amd64 images come from GitHub's runners.
 - There's no automatic rollback. The composefs backend doesn't set up boot counting, so `bootc rollback` is the only way back.
 
 The registry runs in the workbench and serves over plain HTTP. Its address is the workbench's IP, which is built into the image (`/etc/containers/registries.conf.d/50-demo-registry.conf`) and into the image name the host tracks. If the workbench comes back with another IP, rebuild and reinstall.
@@ -215,7 +216,7 @@ scripts/vm-ssh systemctl reboot
 
 ### bootc on Google Cloud
 
-The **bootc image** workflow builds a version on GitHub's arm64 runner and publishes it to `ghcr.io/fcuny/os-images/debian-bootc` as `:vN` and `:latest`. Run it from the Actions tab, or:
+The **bootc image** workflow builds a version on GitHub's arm64 and amd64 runners and publishes it to `ghcr.io/fcuny/os-images/debian-bootc` as `:vN` and `:latest`. Both names cover the two architectures, and a host pulls its own. Run it from the Actions tab, or:
 
 ```sh
 gh workflow run bootc-image.yml -f version=1
@@ -249,6 +250,8 @@ How the image is built:
 - `bootc install` checks the UKI's digest against what it installs, and stops if they differ.
 
 The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval. `base` picks the bootc image to seal, when it isn't the same version.
+
+The **bootc test** workflow runs on pull requests (`scripts/bootc-test-sealed`). It builds, seals and installs the image on both architectures, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install.
 
 #### Run it on GCE
 
@@ -298,6 +301,13 @@ gh workflow run bootc-image.yml -f version=1
 gh workflow run bootc-sealed-image.yml -f version=1
 SEALED=1 scripts/bootc-gce-image 1   # the image bootc-sealed-1, with your certificate as PK, KEK and db
 SEALED=1 scripts/bootc-gce-vm 1      # a c4a-standard-1 named bootc-sealed, with Secure Boot on, on a 20G disk
+```
+
+For an x86 machine, add `ARCH=amd64`. It boots an e2-micro, which fits GCP's free tier in `us-west1`, `us-central1` and `us-east1`. The disk comes from the sealed image workflow, which keeps it for 7 days, so this needs `gh` and no workbench:
+
+```sh
+SEALED=1 ARCH=amd64 scripts/bootc-gce-image 1   # the image bootc-sealed-1-amd64
+SEALED=1 ARCH=amd64 scripts/bootc-gce-vm 1      # an e2-micro named bootc-sealed-amd64
 ```
 
 **4. Check it.** ssh finds the certificate next to the key:
