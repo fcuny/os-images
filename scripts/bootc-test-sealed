@@ -10,6 +10,9 @@
 # On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
 #
 # OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
+#
+# Compiling bootc takes most of the time. BOOTC_CACHE names a file that keeps the result: the test uses
+# it if it exists, and makes it if not. The caller decides when it's too old.
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $0 OUT" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,9 +50,20 @@ ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
 # Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
 cat "$work/ca.pub" >> "$sealed/rootfs/usr/share/demo/ssh-user-ca.pub"
 
+step "Getting bootc"
+bootc_image=localhost/bootc-compiled:latest
+if [ -n "${BOOTC_CACHE:-}" ] && [ -f "$BOOTC_CACHE" ]; then
+    podman load -q -i "$BOOTC_CACHE"
+else
+    podman build --target builder -t "$bootc_image" "$work/bootc" > "$out/build-bootc.log" 2>&1 ||
+        { tail -40 "$out/build-bootc.log" >&2; fail "compiling bootc"; }
+    [ -z "${BOOTC_CACHE:-}" ] || podman save -q --format oci-archive -o "$BOOTC_CACHE" "$bootc_image"
+fi
+
 build() { # VERSION
     step "Building version $1"
     podman build --no-hostname --no-hosts \
+        --build-arg BOOTC_FROM="$bootc_image" \
         --build-arg IMAGE_VERSION="$1" --build-arg REGISTRY=10.0.2.2:5000 \
         -t "localhost/debian-bootc:v$1" "$work/bootc" > "$out/build-v$1.log" 2>&1 ||
         { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }

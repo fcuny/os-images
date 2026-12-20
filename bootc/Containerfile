@@ -4,8 +4,11 @@
 # Debian doesn't package bootc, so the first stage builds it from a pinned tag.
 
 ARG BOOTC_VERSION=v1.17.5
+# Where the compiled bootc comes from: the stage below, or an image that an
+# earlier build made of the `bootc` stage (scripts/bootc-test-sealed).
+ARG BOOTC_FROM=builder
 
-FROM docker.io/library/debian:forky AS builder
+FROM docker.io/library/debian:forky AS compile
 ARG BOOTC_VERSION
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends \
@@ -21,8 +24,14 @@ WORKDIR /src
 ENV CARGO_PROFILE_RELEASE_DEBUG=false
 RUN make bin install DESTDIR=/output DISABLE_DOCS=1
 
+# Only the files that bootc installs.
+FROM scratch AS builder
+COPY --from=compile /output/ /
+
+FROM ${BOOTC_FROM} AS bootc
+
 FROM docker.io/library/debian:forky
-COPY --from=builder /output/ /
+COPY --from=bootc / /
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
