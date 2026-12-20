@@ -71,7 +71,7 @@ if [ "$name" = blog ]; then
         openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
             -keyout "$work/$key-signing.key" -out "$work/$key-signing.crt" 2>/dev/null
     done
-    cp "$work/site-signing.crt" "$work/image/site-signing.crt"
+    cp "$work/site-signing.crt" "$work/image/site-signing.crt"   # over the real one
     mkdir -p "$work/sites/unsigned.d"
     for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
     cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"

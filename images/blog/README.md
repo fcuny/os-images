@@ -10,7 +10,7 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 
 ## The website
 
-The website ships as a disk image, signed with its own key: an erofs partition with the files, its dm-verity hashes, and a signature of their root hash. `scripts/blog/site-image` builds one. The certificate of the key goes in `site-signing.crt`, which the image puts in `/usr/lib/verity.d`. It isn't committed yet, and the image doesn't build without it: the test makes a throwaway one.
+The website ships as a disk image, signed with its own key: an erofs partition with the files, its dm-verity hashes, and a signature of their root hash. `scripts/blog/site-image` builds one. The image puts the key's certificate, `site-signing.crt`, in `/usr/lib/verity.d`. The key itself is a secret of fcuny.net's CI, which builds, signs and uploads the site to the `fcuny-blog-site` bucket. The test replaces the certificate with a throwaway one.
 
 - **Download:** `site-update.timer` runs `site-update.service` every five minutes. It calls `systemd-sysupdate`, which downloads the newest `site_VERSION.raw` listed in the bucket's `SHA256SUMS` into `/var/lib/blog/site` (`sysupdate.site.d/10-site.transfer`).
 - **Check:** `site-update` mounts the new image with an image policy that requires a signature. If systemd refuses it, the image is deleted and Caddy keeps the one it has.
@@ -45,7 +45,6 @@ The **bootc test** workflow builds the image, seals it with throwaway keys and b
 ## Not done yet
 
 - **It isn't published.** It needs its own signing keys (`secureboot.crt` and `pcr-signing.pem` in this directory) and a workflow that uses them.
-- **No bucket, and no site key.** The transfer names `fcuny-blog-site`, which doesn't exist yet. fcuny.net's CI will build and upload the site.
 - **Caddy's configuration is in the image**, so changing it needs a new image.
 - **No HTTPS**, until the machine has a name.
 - **OS updates are by hand**, and nobody can log in to start one. They need a timer.

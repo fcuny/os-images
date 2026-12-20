@@ -36,8 +36,8 @@ RUN --mount=type=bind,from=caddy,target=/run/caddy \
     rm -rf /var/lib/apt /var/cache/apt /var/log/* /var/lib/caddy /usr/share/caddy
 
 COPY rootfs/ /
-# The certificate of the key that signs the website's images. Not committed
-# yet: the test makes a throwaway one. systemd trusts every certificate in
+# The certificate of the key that signs the website's images. fcuny.net's CI
+# holds the key. The test replaces it with a throwaway one. systemd trusts every certificate in
 # verity.d for any image, so this key could also sign an extension for /usr.
 # Only site-update downloads images, and only for Caddy's mount.
 COPY site-signing.crt /usr/lib/verity.d/site.crt
