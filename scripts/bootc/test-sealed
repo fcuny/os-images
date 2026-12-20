@@ -9,6 +9,8 @@
 # - the image does its job (check_sealed-demo, check_blog)
 # - /var unlocks again after a reboot, and after an update to a new image
 # - firmware that trusts another key refuses to boot the disk
+# - for the blog: the VM downloads the website, takes only images signed with its key, and swaps them in
+#   while Caddy keeps answering
 # On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
 #
 # The blog image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
@@ -32,8 +34,9 @@ image=localhost/$name
 # 10.0.2.2 is the host, as the VM sees it through qemu's user network.
 target=10.0.2.2:5000/$name:latest
 
-qemu_pid='' swtpm_pid='' console=''
+qemu_pid='' swtpm_pid='' console='' bucket_pid=''
 cleanup() {
+    [ -z "$bucket_pid" ] || kill "$bucket_pid" 2>/dev/null || true
     [ -z "$qemu_pid" ] || kill "$qemu_pid" 2>/dev/null || true
     [ -z "$swtpm_pid" ] || kill "$swtpm_pid" 2>/dev/null || true
     podman rm -f test-registry >/dev/null 2>&1 || true
@@ -60,6 +63,36 @@ if [ "$name" = sealed-demo ]; then
     ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
     # Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
     cat "$work/ca.pub" >> "$work/image/rootfs/usr/share/demo/ssh-user-ca.pub"
+fi
+if [ "$name" = blog ]; then
+    # The site key, whose certificate the image trusts, and one it doesn't. Sites 1 and 4 are signed
+    # with the first, 2 isn't signed at all, and 3 is signed with the other.
+    for key in site wrong; do
+        openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
+            -keyout "$work/$key-signing.key" -out "$work/$key-signing.crt" 2>/dev/null
+    done
+    cp "$work/site-signing.crt" "$work/image/site-signing.crt"   # over the real one
+    mkdir -p "$work/sites/unsigned.d"
+    for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
+    cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
+    podman run --rm -v "$root/scripts/blog:/s:ro" -v "$work:/w" docker.io/library/debian:forky sh -c '
+        set -e
+        apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
+        cd /w/sites
+        /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
+        systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \
+            --root=2 site-2.raw >/dev/null
+        /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
+        /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw' > "$out/sites.log" 2>&1 ||
+        { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
+    # What the VM downloads from: a stand-in for the bucket, on the host.
+    mkdir "$work/bucket"; : > "$work/bucket/SHA256SUMS"
+    python3 -m http.server -b 127.0.0.1 -d "$work/bucket" 9000 > "$out/bucket.log" 2>&1 &
+    bucket_pid=$!
+    # The image's transfer, pointed at it. tmpfiles writes it to /run at boot, where it wins over /usr/lib.
+    transfer=$(sed 's#^Path=https://.*#Path=http://10.0.2.2:9000/#' \
+        "$work/image/rootfs/usr/lib/sysupdate.site.d/10-site.transfer" | grep -v '^#' | sed -z 's/\n/\\n/g')
+    site_transfer=$(printf 'f+ /run/sysupdate.site.d/10-site.transfer 0644 root root - %s\n' "$transfer" | base64 -w0)
 fi
 
 step "Getting bootc"
@@ -147,6 +180,7 @@ start_vm() { # KEY: boot with firmware that trusts ours or other
         -chardev pipe,id=test,path="$work/vm" -device virtserialport,chardev=test,name=test \
         -smbios type=11,value=io.systemd.credential.binary:systemd.extra-unit.test-shell.service="$test_unit" \
         -smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target="$wants_test" \
+        ${site_transfer:+-smbios type=11,value=io.systemd.credential.binary:tmpfiles.extra="$site_transfer"} \
         -uuid "$guid" -display none -serial file:"$console" &
     qemu_pid=$!
 }
@@ -195,10 +229,11 @@ check_sealed-demo() {
     [ "$(ssh -q -i "$work/id" -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
 }
+expected_page=$work/image/rootfs/usr/share/blog/index.html
 check_blog() { # VERSION
     local listening caddy
     curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" > "$work/page.html" || fail "no answer from the web server"
-    cmp "$work/page.html" "$work/image/rootfs/usr/share/blog/index.html" || fail "not the page in the image"
+    cmp "$work/page.html" "$expected_page" || fail "not the page of $expected_page"
     # shellcheck disable=SC2016
     [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
     # Caddy warns that the test's shell has no HOME.
@@ -224,6 +259,43 @@ start_vm ours
 wait_boot
 check 1
 vm 'echo kept > /var/lib/marker'
+
+publish() { # SITE VERSION: put that test site in the bucket as that version
+    cp "$work/sites/site-$1.raw" "$work/bucket/site_$2.raw"
+    (cd "$work/bucket" && sha256sum site_*.raw > SHA256SUMS)
+}
+update_site() {
+    vm 'systemctl start site-update.service' ||
+        { vm 'journalctl -b -u site-update --no-pager | tail -30' >&2; fail "site-update.service failed"; }
+}
+serves() { # SITE
+    curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" | cmp -s - "$work/sites/$1/index.html"
+}
+if [ "$name" = blog ]; then
+    step "Updating the website"
+    publish 1 1
+    update_site
+    serves 1 || fail "Caddy doesn't serve the site it downloaded"
+    cmp -s <(vm 'cat /usr/share/blog/index.html') "$expected_page" || fail "the site isn't Caddy's alone"
+    publish 2 2
+    publish 3 3
+    update_site
+    serves 1 || fail "Caddy serves a site that isn't signed with the site key"
+    [ "$(vm 'cd /var/lib/blog/site && echo site_*')" = site_1.raw ] || fail "refused sites weren't deleted"
+    # Caddy keeps answering while the site changes under it.
+    rm -f "$work/stop"
+    while [ ! -e "$work/stop" ]; do
+        curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$http_port/" && echo ok || echo failed
+    done > "$work/load.log" &
+    load_pid=$!
+    publish 4 4
+    update_site
+    sleep 1; touch "$work/stop"; wait "$load_pid"
+    echo "During the swap: $(grep -c ok "$work/load.log") answers, $(grep -c failed "$work/load.log") failures"
+    ! grep -q failed "$work/load.log" || fail "requests failed while the site changed"
+    serves 4 || fail "Caddy doesn't serve the newest site"
+    expected_page=$work/sites/4/index.html
+fi
 
 step "Rebooting"
 reboot_vm

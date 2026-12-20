@@ -1,6 +1,6 @@
 # The scripts
 
-They build images in a Linux VM, boot them on the Mac, and run them on Google Cloud. `mkosi/` and `bootc/` hold what is specific to each kind of image. Each script's first lines say what it does. Local state (keys, builds, VM disks) lives in `.state/`, which isn't committed.
+They build images in a Linux VM, boot them on the Mac, and run them on Google Cloud. `mkosi/` and `bootc/` hold what is specific to each kind of image, and `blog/` what the blog image needs. Each script's first lines say what it does. Local state (keys, builds, VM disks) lives in `.state/`, which isn't committed.
 
 Run them from the top of the repository. The walkthroughs are with the images: [mkosi](../examples/mkosi/README.md#walkthrough), [bootc](../images/base/README.md#walkthrough) and [sealed](../examples/sealed-demo/README.md#run-it-on-gce).
 

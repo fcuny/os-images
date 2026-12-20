@@ -18,6 +18,7 @@ on:
       - scripts/bootc/install-disk
       - scripts/bootc/seal
       - scripts/bootc/test-sealed
+      - scripts/blog/**
       - .github/workflows/bootc-test.yml
   push:
     branches: [main]
@@ -30,6 +31,7 @@ on:
       - scripts/bootc/install-disk
       - scripts/bootc/seal
       - scripts/bootc/test-sealed
+      - scripts/blog/**
       - .github/workflows/bootc-test.yml
   workflow_dispatch:
 
