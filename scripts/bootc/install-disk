@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# install-disk IMAGE TARGET DISK: install a bootc image, from root's podman storage, on a fresh 10G
+# disk image at DISK. The host tracks TARGET. Runs as root on Linux, on a machine of the image's architecture.
+# CI uses it; on the Mac, the workbench has its own (scripts/bootc/workbench-setup.sh).
+set -eu
+[ $# -eq 3 ] || { echo "usage: $0 IMAGE TARGET DISK" >&2; exit 2; }
+dir=$(cd "$(dirname "$3")" && pwd) disk=$(basename "$3")
+rm -f "$dir/$disk" && truncate -s 10G "$dir/$disk"
+# bootc runs from the image itself. It needs the host's devices, udev and
+# container storage, and runs some steps in PID 1's mount namespace.
+podman run --rm --privileged --pid=host --ipc=host --security-opt label=disable \
+    -v /dev:/dev -v /run/udev:/run/udev -v /var/lib/containers:/var/lib/containers -v "$dir":/data \
+    "$1" bootc install to-disk --via-loopback "/data/$disk" --wipe \
+    --bootloader systemd --generic-image --target-imgref "$2"

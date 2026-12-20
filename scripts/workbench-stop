@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# workbench-stop: stop the running workbench VM (scripts/workbench or scripts/bootc-workbench).
+# workbench-stop: stop the running workbench VM (scripts/mkosi/workbench or scripts/bootc/workbench).
 # The VM's command is sshd, so stopping its listener ends the VM. Its storage goes with it.
 set -eu
 dir=$(dirname "$0")

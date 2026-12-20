@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# A Debian forky bootc image, built from scratch, for the composefs backend.
+# It builds for arm64 and amd64, on a machine of the same architecture.
+# Debian doesn't package bootc, so the first stage builds it from a pinned tag.
+
+ARG BOOTC_VERSION=v1.17.5
+# Where the compiled bootc comes from: the stage below, or an image that an
+# earlier build made of the `bootc` stage (scripts/bootc/test-sealed).
+ARG BOOTC_FROM=builder
+
+FROM docker.io/library/debian:forky AS compile
+ARG BOOTC_VERSION
+RUN apt-get update -q && \
+    apt-get install -y -q --no-install-recommends \
+        ca-certificates curl git build-essential pkgconf \
+        libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
+ENV CARGO_HOME=/opt/rust RUSTUP_HOME=/opt/rust PATH=/opt/rust/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -q -y --profile minimal
+RUN git clone -q --depth 1 --branch "$BOOTC_VERSION" https://github.com/bootc-dev/bootc /src
+WORKDIR /src
+# bootc's release profile keeps debug info, for packaging that splits it out
+# (it made /usr/bin/bootc 416 MB). Nothing splits it here, so don't build it.
+# Cargo then strips the standard library's debug info too, and keeps symbols.
+ENV CARGO_PROFILE_RELEASE_DEBUG=false
+RUN make bin install DESTDIR=/output DISABLE_DOCS=1
+
+# Only the files that bootc installs.
+FROM scratch AS builder
+COPY --from=compile /output/ /
+
+FROM ${BOOTC_FROM} AS bootc
+
+FROM docker.io/library/debian:forky
+COPY --from=bootc / /
+RUN apt-get update -q && \
+    apt-get install -y -q --no-install-recommends \
+        systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
+        "linux-image-cloud-$(dpkg --print-architecture)" dracut \
+        libostree-1-1 composefs skopeo podman zstd \
+        e2fsprogs dosfstools fdisk util-linux \
+        openssh-server ca-certificates iproute2 less && \
+    apt-get clean && \
+    # bootc unpacks /var only at install, so dpkg's database there would
+    # describe the installed version after an update. Keep it in the image
+    # instead, where Fedora keeps rpm's; tmpfiles links it on older hosts.
+    rm -rf /var/lib/apt /var/cache/apt && \
+    mkdir -p /usr/lib/sysimage && mv /var/lib/dpkg /usr/lib/sysimage/dpkg && \
+    ln -s ../../usr/lib/sysimage/dpkg /var/lib/dpkg
+
+COPY rootfs/ /
+
+# The kernel and initramfs live next to the kernel's modules; /boot stays empty.
+# Debian's kernel package already ships /usr/lib/modules/$kver/vmlinuz.
+RUN kver=$(ls /usr/lib/modules) && \
+    test -f /usr/lib/modules/"$kver"/vmlinuz && \
+    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
+    rm -rf /boot/* /var/log/* /var/cache/* && \
+    mkdir -p /sysroot
+
+# The image is mounted read-only. Directories that hold machine state
+# point into /var, which stays writable; tmpfiles creates their targets.
+# The base container's /etc/hostname names the tool that built it.
+RUN rm -rf /root /home /srv /mnt /opt /etc/hostname && \
+    ln -s var/roothome /root && ln -s var/home /home && ln -s var/srv /srv && \
+    ln -s var/mnt /mnt && ln -s var/opt /opt
+
+RUN systemctl enable systemd-networkd systemd-resolved ssh
+
+# Installing systemd, dbus and openssh-server made a machine ID (twice: dbus
+# keeps a copy in /var, where systemd also reads it) and SSH host keys, which
+# every host would share. With "uninitialized", a host's first boot is a first
+# boot: systemd makes its own ID, and sshd-keygen.service its own keys.
+RUN rm -f /etc/ssh/ssh_host_* /var/lib/dbus/machine-id && \
+    echo uninitialized > /etc/machine-id
+
+# Last, so that a new version only changes the final layers.
+# REGISTRY is the workbench's registry, which serves updates over plain HTTP.
+ARG REGISTRY
+ARG IMAGE_VERSION=1
+RUN if [ -n "$REGISTRY" ]; then \
+        mkdir -p /etc/containers/registries.conf.d && \
+        printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "$REGISTRY" \
+            > /etc/containers/registries.conf.d/50-demo-registry.conf; \
+    fi && \
+    echo "$IMAGE_VERSION" > /usr/lib/demo-version
+LABEL containers.bootc=1 org.opencontainers.image.version=$IMAGE_VERSION
+RUN bootc container lint

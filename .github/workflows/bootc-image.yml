@@ -48,7 +48,7 @@ jobs:
       # The Containerfile removes /etc/hostname, which podman bind-mounts into RUN
       # steps unless told not to. No REGISTRY argument: ghcr.io needs no insecure entry.
       - name: Build
-        working-directory: bootc
+        working-directory: images/base
         run: |
           podman build --no-hostname --no-hosts \
               --build-arg IMAGE_VERSION="$VERSION" \
