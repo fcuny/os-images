@@ -49,16 +49,16 @@ jobs:
           - image: examples/sealed-demo
             name: sealed-demo
             arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
           - image: examples/sealed-demo
             name: sealed-demo
             arch: amd64
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           # The blog runs on an x86 machine.
           - image: images/blog
             name: blog
             arch: amd64
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.name }} (${{ matrix.arch }})
     timeout-minutes: 40
