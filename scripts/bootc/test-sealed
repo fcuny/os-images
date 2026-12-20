@@ -77,7 +77,7 @@ if [ "$name" = blog ]; then
     cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
     podman run --rm -v "$root/scripts/blog:/s:ro" -v "$work:/w" docker.io/library/debian:forky sh -c '
         set -e
-        apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils
+        apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
         cd /w/sites
         /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
         systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \

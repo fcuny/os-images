@@ -4,8 +4,9 @@
 # KEY, for the blog image (images/blog): its files in an erofs partition, their dm-verity hashes, and a
 # signature of the root hash. The blog machine accepts the image if CERT is in its /usr/lib/verity.d.
 #
-# Needs systemd-repart and mkfs.erofs (on Debian: systemd-repart, erofs-utils). The partition types name the
-# build machine's architecture, so build on an amd64 machine, like the blog's VM.
+# Needs systemd-repart, with libcryptsetup, and mkfs.erofs (on Debian: systemd-repart, libcryptsetup12,
+# erofs-utils). The partition types name the build machine's architecture, so build on an amd64 machine,
+# like the blog's VM.
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 TREE KEY CERT OUT" >&2; exit 2; }
 defs=$(cd "$(dirname "$0")" && pwd)/site.repart.d
