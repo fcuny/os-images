@@ -1,0 +1,185 @@
+# Setting up the blog's infrastructure
+
+The commands that created what the blog runs on, in the order they ran in December 2026. Read them to see how things are set up. Run them again to rebuild after a loss, or to set up a copy with your own names. Nothing here is secret: private keys go straight to GitHub secrets and a password manager, never to this repository.
+
+| What | Where |
+|---|---|
+| Google Cloud project | `fcuny-blog`, number `396377749638`, billing account `personal` |
+| Region and zone | `us-west1`, `us-west1-a` (e2-micro free tier) |
+| Website images | bucket `gs://fcuny-blog-site`, public |
+| Disk uploads for imports | bucket `gs://fcuny-blog-images`, private, deleted after 7 days |
+| OS images for the VM | Artifact Registry `us-west1-docker.pkg.dev/fcuny-blog/os/blog`, public |
+| Network | VPC `blog`, IPv6-only subnet `blog`, firewall rule `blog-allow-http` |
+| VM address | reserved IPv6 `/96` named `blog` |
+| CI access | workload identity pool `github`, providers `fcuny-net` and `os-images` |
+| Signing keys | site key (fcuny.net, `site-signing`); Secure Boot and PCR keys (os-images, `blog-secureboot`) |
+
+Run everything from a shell with these set:
+
+```sh
+export PROJECT=fcuny-blog REGION=us-west1
+```
+
+## 1. The project
+
+```sh
+gcloud projects create $PROJECT --name blog
+gcloud billing projects link $PROJECT --billing-account 002E51-7CE9E1-FF5AD8
+gcloud services enable storage.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
+    compute.googleapis.com artifactregistry.googleapis.com --project $PROJECT
+```
+
+A new project takes a minute or two to grant its owner every permission. A command that fails with `PERMISSION_DENIED` right after this works when run again.
+
+## 2. The network
+
+Enabling Compute Engine makes a `default` network that lets in SSH, RDP and ICMP from anywhere. The blog doesn't use it:
+
+```sh
+gcloud compute firewall-rules delete default-allow-icmp default-allow-internal default-allow-rdp default-allow-ssh \
+    --project $PROJECT --quiet
+gcloud compute networks delete default --project $PROJECT --quiet
+```
+
+The blog's own network has only IPv6, and one firewall rule: port 80 and ICMPv6 (protocol 58, which path MTU discovery needs). The reserved address keeps the VM's address when it's recreated. Static IPv6 addresses were in Preview: if `addresses create` fails, `gcloud beta` has it.
+
+```sh
+gcloud compute networks create blog --project $PROJECT --subnet-mode custom
+gcloud compute networks subnets create blog --project $PROJECT --network blog --region $REGION \
+    --stack-type IPV6_ONLY --ipv6-access-type EXTERNAL
+gcloud compute firewall-rules create blog-allow-http --project $PROJECT --network blog --direction INGRESS \
+    --allow tcp:80,58 --source-ranges ::/0 --target-tags blog
+gcloud compute addresses create blog --project $PROJECT --region $REGION --subnet blog \
+    --ip-version IPV6 --endpoint-type VM
+```
+
+Why IPv6 only: an external IPv4 address costs about $3.65 a month, while IPv6 is free. The VM reaches everything it needs over IPv6, except ghcr.io, hence the copy of the OS image in Artifact Registry. Readers without IPv6 can't reach the VM.
+
+## 3. Storage
+
+The website bucket: anyone can read it, and soft delete is off, so each new `SHA256SUMS` doesn't leave a deleted copy behind.
+
+```sh
+gcloud storage buckets create gs://fcuny-blog-site --project $PROJECT --location $REGION \
+    --uniform-bucket-level-access --soft-delete-duration 0s
+gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-site --member allUsers --role roles/storage.objectViewer
+```
+
+The bucket that `scripts/bootc/gce-image` uploads disks to, for GCE to import. GCE keeps its own copy of an image, so uploads go after 7 days:
+
+```sh
+gcloud storage buckets create gs://fcuny-blog-images --project $PROJECT --location $REGION \
+    --uniform-bucket-level-access --public-access-prevention --soft-delete-duration 0s
+echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' > lifecycle.json
+gcloud storage buckets update gs://fcuny-blog-images --lifecycle-file lifecycle.json
+```
+
+The OS images, which the VM pulls without credentials:
+
+```sh
+gcloud artifacts repositories create os --project $PROJECT --location $REGION --repository-format docker \
+    --description "Blog OS images"
+gcloud artifacts repositories add-iam-policy-binding os --project $PROJECT --location $REGION \
+    --member allUsers --role roles/artifactregistry.reader
+```
+
+## 4. Access for CI, without keys
+
+GitHub Actions jobs trade their OIDC token for a Google Cloud token. No service account key exists anywhere. Each provider accepts only one repository, named by its number so that a deleted and recreated repository with the same name doesn't qualify, and only in one GitHub environment. Each grant covers one bucket or one repository. Find a repository's number with `gh api repos/OWNER/NAME --jq .id`.
+
+```sh
+gcloud iam workload-identity-pools create github --project $PROJECT --location global --display-name GitHub
+pool=projects/396377749638/locations/global/workloadIdentityPools/github
+```
+
+fcuny.net (`1336112762`) uploads the website, from its `site-signing` environment:
+
+```sh
+gcloud iam workload-identity-pools providers create-oidc fcuny-net --project $PROJECT --location global \
+    --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
+    --attribute-mapping 'google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
+    --attribute-condition "assertion.repository_id == '1336112762' && assertion.environment == 'site-signing'"
+gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-site --role roles/storage.objectUser \
+    --member "principalSet://iam.googleapis.com/$pool/attribute.repository_id/1336112762"
+```
+
+os-images (`1467977480`) pushes the OS image, from its `blog-secureboot` environment:
+
+```sh
+gcloud iam workload-identity-pools providers create-oidc os-images --project $PROJECT --location global \
+    --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
+    --attribute-mapping 'google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
+    --attribute-condition "assertion.repository_id == '1467977480' && assertion.environment == 'blog-secureboot'"
+gcloud artifacts repositories add-iam-policy-binding os --project $PROJECT --location $REGION \
+    --role roles/artifactregistry.writer \
+    --member "principalSet://iam.googleapis.com/$pool/attribute.repository_id/1467977480"
+```
+
+## 5. Signing keys
+
+Three keys, each with its private half in a GitHub environment secret and in 1Password, and its public half committed:
+
+| Key | Signs | Secret | Public half |
+|---|---|---|---|
+| Site | the website images | fcuny.net `site-signing` / `SITE_SIGNING_KEY` | `images/blog/site-signing.crt` |
+| Secure Boot | the UKI and systemd-boot | os-images `blog-secureboot` / `SECUREBOOT_KEY` | `images/blog/secureboot.crt` |
+| PCR | the boot measurements that unlock `/var` | os-images `blog-secureboot` / `PCR_SIGNING_KEY` | `images/blog/pcr-signing.pem` |
+
+Make them in an empty directory outside any repository. The firmware and systemd don't check a certificate's dates, so the certificates last 100 years:
+
+```sh
+umask 077
+openssl req -new -x509 -newkey rsa:2048 -nodes -days 36500 -subj '/CN=fcuny.net site/' \
+    -keyout site-signing.key -out site-signing.crt
+openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -subj '/CN=fcuny.net blog Secure Boot key/' \
+    -keyout secureboot.key -out secureboot.crt
+openssl genrsa -out pcr.key 2048 && openssl rsa -in pcr.key -pubout -out pcr-signing.pem
+```
+
+The environments. `site-signing` takes no reviewer, so a post goes out without an approval. `blog-secureboot` waits for one before each OS build. Both accept only `main`:
+
+```sh
+gh api -X PUT repos/fcuny/fcuny.net/environments/site-signing \
+    -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/fcuny/fcuny.net/environments/site-signing/deployment-branch-policies -f name=main
+gh secret set SITE_SIGNING_KEY --repo fcuny/fcuny.net --env site-signing < site-signing.key
+
+gh api -X PUT repos/fcuny/os-images/environments/blog-secureboot --input - <<EOF
+{"reviewers":[{"type":"User","id":$(gh api user -q .id)}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+EOF
+gh api -X POST repos/fcuny/os-images/environments/blog-secureboot/deployment-branch-policies -f name=main -f type=branch
+gh secret set SECUREBOOT_KEY --repo fcuny/os-images --env blog-secureboot < secureboot.key
+gh secret set PCR_SIGNING_KEY --repo fcuny/os-images --env blog-secureboot < pcr.key
+```
+
+Keep the private keys in 1Password, check that the copy there matches, and delete the files:
+
+```sh
+op document create site-signing.key --title "fcuny.net site signing key" --vault Private --tags blog
+op document create secureboot.key --title "fcuny.net blog Secure Boot key" --vault Private --tags blog
+op document create pcr.key --title "fcuny.net blog PCR signing key" --vault Private --tags blog
+[ "$(op document get 'fcuny.net site signing key' | openssl pkey -pubout | shasum -a 256)" = \
+  "$(openssl x509 -in site-signing.crt -noout -pubkey | shasum -a 256)" ] && echo match
+rm site-signing.key secureboot.key pcr.key
+```
+
+Commit the three public halves to `images/blog`. Never make a new certificate for an existing key: its serial number and fingerprint change, and what trusts the old one refuses it. Changing a key means a new OS image, and for the Secure Boot key a new GCE image too, since the firmware's keys come from the image.
+
+## 6. The first run
+
+1. Publish a bootc base image: `gh workflow run bootc-image.yml -f version=N`.
+2. Publish the blog on it: `gh workflow run bootc-sealed-image.yml -f image=blog -f version=M -f base=N`, and approve the build in `blog-secureboot`. It pushes to ghcr.io and Artifact Registry, and keeps the installed disk as the `blog-M-amd64` artifact for 7 days.
+3. Push to fcuny.net's `main`: its deploy workflow uploads the first website image.
+4. Make the VM, as in [Run it on GCE](README.md#run-it-on-gce): `BLOG=1 scripts/bootc/gce-image M`, then `BLOG=1 scripts/bootc/gce-vm M`.
+
+## Checking it
+
+```sh
+gcloud compute networks subnets describe blog --project $PROJECT --region $REGION --format='value(stackType,ipv6AccessType)'
+gcloud compute addresses list --project $PROJECT --format='value(name,address,prefixLength,status)'
+gcloud iam workload-identity-pools providers list --project $PROJECT --location global \
+    --workload-identity-pool github --format='value(name.basename(),attributeCondition)'
+gcloud storage buckets get-iam-policy gs://fcuny-blog-site --format=json
+gcloud artifacts repositories get-iam-policy os --project $PROJECT --location $REGION --format=json
+curl -fsS https://storage.googleapis.com/fcuny-blog-site/SHA256SUMS
+```
