@@ -8,8 +8,11 @@
 # trusts only examples/sealed-demo/secureboot.crt (as its PK, KEK and db).
 # ARCH=amd64 makes bootc-sealed-VERSION-amd64, from the disk that the bootc sealed image
 # workflow installed. It needs SEALED=1, and no workbench.
+# BLOG=1 makes blog-VERSION, from the disk that the bootc sealed image workflow installed for the blog
+# image, whose firmware trusts only images/blog/secureboot.crt. It's in the blog's own project (gce-env).
 # DISK_TAR and CERT use another disk and certificate, such as the ones the bootc test workflow keeps.
 set -eu
+[ -z "${BLOG:-}" ] || { SEALED=1 ARCH=amd64; }
 . "$(dirname "$0")/../lib.sh"
 . "$(dirname "$0")/../gce-env"
 v=${1:?usage: gce-image VERSION}
@@ -18,11 +21,13 @@ arch=${ARCH:-arm64}
 name=bootc-demo-$v image=debian-bootc
 set --
 if [ -n "${SEALED:-}" ]; then
-    name=bootc-sealed-$v image=debian-bootc-sealed
+    name=bootc-sealed-$v image=debian-bootc-sealed cert=$ROOT/examples/sealed-demo/secureboot.crt
+    [ -z "${BLOG:-}" ] || { name=blog-$v image=blog cert=$ROOT/images/blog/secureboot.crt; }
+    artifact=$name-amd64
     # GCE takes the firmware's keys from the image, as DER certificates.
     der=$STATE/out/secureboot.der
     mkdir -p "$STATE/out"
-    openssl x509 -in "${CERT:-$ROOT/examples/sealed-demo/secureboot.crt}" -outform DER -out "$der"
+    openssl x509 -in "${CERT:-$cert}" -outform DER -out "$der"
     set -- --platform-key-file "$der" --key-exchange-key-file "$der" --signature-database-file "$der"
 fi
 case $arch in
@@ -44,10 +49,11 @@ amd64)
     else
         dir=$STATE/out/$name-amd64
         rm -rf "$dir"
-        gh run download --repo "${reg#ghcr.io/}" --name "bootc-sealed-$v-amd64" --dir "$dir"
+        gh run download --repo "${reg#ghcr.io/}" --name "$artifact" --dir "$dir"
         tar=$dir/disk.tar.gz
     fi
-    name=$name-amd64
+    # The blog only exists for amd64.
+    [ -n "${BLOG:-}" ] || name=$name-amd64
     ;;
 *) echo "ARCH is arm64 or amd64, not $arch" >&2; exit 2;;
 esac

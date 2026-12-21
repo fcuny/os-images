@@ -7,6 +7,11 @@
 #   GCE_BUCKET   a private bucket, for uploading the image
 #   GCE_UPDATES_BUCKET  a bucket readable by anyone, for the mkosi image's update files
 #                       (the bootc image updates from ghcr.io instead)
+# BLOG=1 picks the blog's own project and its private bucket instead.
+if [ -n "${BLOG:-}" ]; then
+    GCE_PROJECT=${GCE_PROJECT:-fcuny-blog}
+    GCE_BUCKET=${GCE_BUCKET:-fcuny-blog-images}
+fi
 GCE_PROJECT=${GCE_PROJECT:-os-images-515517}
 GCE_ZONE=${GCE_ZONE:-us-west1-a}
 GCE_BUCKET=${GCE_BUCKET:-os-images-515517-images}
