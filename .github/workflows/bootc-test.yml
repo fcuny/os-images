@@ -5,6 +5,8 @@
 # The compiled bootc is cached. A pull request can read main's cache, but not
 # another pull request's, so this also runs on main. The workflows that publish
 # images don't use the cache: they compile bootc themselves.
+#
+# bootc-sealed-image.yml runs it too, before it builds anything with the real keys.
 name: bootc test
 
 on:
@@ -34,12 +36,15 @@ on:
       - scripts/blog/**
       - .github/workflows/bootc-test.yml
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# A new push replaces the test of the one before. A publishing run, which calls
+# this workflow (github.workflow is then its name), tests on its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow == 'bootc test' && format('bootc-test-{0}', github.ref) || format('bootc-test-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:

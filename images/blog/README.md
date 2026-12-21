@@ -23,6 +23,14 @@ Known limits:
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
 
+## Publishing
+
+The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. `base` is required: it names the bootc image version to build on.
+
+```sh
+gh workflow run bootc-sealed-image.yml -f image=blog -f version=1 -f base=5
+```
+
 ## Updating Caddy
 
 The `Containerfile` pins Caddy's version and the checksum of its package, so nothing updates it by itself. Before changing them, check that Caddy's release workflow signed the package:
@@ -44,7 +52,6 @@ The **bootc test** workflow builds the image, seals it with throwaway keys and b
 
 ## Not done yet
 
-- **It isn't published.** It needs its own signing keys (`secureboot.crt` and `pcr-signing.pem` in this directory) and a workflow that uses them.
 - **Caddy's configuration is in the image**, so changing it needs a new image.
 - **No HTTPS**, until the machine has a name.
 - **OS updates are by hand**, and nobody can log in to start one. They need a timer.
