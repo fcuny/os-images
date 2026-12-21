@@ -1,5 +1,12 @@
-# HTTP only, until the machine has a name to get a certificate for.
-:80 {
+# The site, over HTTPS with a certificate from Let's Encrypt, which Caddy keeps
+# in /var/lib/caddy. Port 80 redirects to it, and answers Let's Encrypt.
+{
+	# Empty on the machine. The boot test sets it to local_certs, so that
+	# Caddy signs its own certificate instead of asking Let's Encrypt for one.
+	{$CADDY_GLOBAL_OPTIONS}
+}
+
+vm.fcuny.net {
 	root * /usr/share/blog
 	file_server
 }

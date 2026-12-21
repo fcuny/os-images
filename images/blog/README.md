@@ -4,7 +4,7 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 
 - **No sshd.** Nobody logs in to the machine: a change is a new image.
 - **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` like [the demo's](../../examples/sealed-demo/README.md) doesn't allow.
-- **Caddy**, on port 80, with a placeholder page. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes.
+- **Caddy**, serving `vm.fcuny.net` over HTTPS, with a certificate from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes.
 
 - **The website comes as a signed image**, separate from the OS. See below.
 
@@ -41,7 +41,7 @@ A bad update isn't rolled back: the machine is recreated from a good image.
 
 [SETUP.md](SETUP.md) has the commands that created the project, network, buckets, registry, CI access and keys.
 
-The blog runs on an e2-micro in its own project, `fcuny-blog`, with only IPv6: a reserved external address, `blog`, in a subnet and network of the same name, whose one firewall rule lets in port 80 and ICMPv6. ghcr.io has no IPv6 address, so the publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy. The site comes from `storage.googleapis.com`, which has IPv6.
+The blog runs on an e2-micro in its own project, `fcuny-blog`, with only IPv6: a reserved external address, `blog`, in a subnet and network of the same name, whose one firewall rule lets in ports 80 and 443, and ICMPv6. Its name, `vm.fcuny.net`, has an AAAA record on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. ghcr.io has no IPv6 address, so the publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy. The site comes from `storage.googleapis.com`, which has IPv6.
 
 `BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
 
@@ -69,9 +69,8 @@ shasum -a 256 "$deb"
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served, that nothing but port 80 is open, that names resolve, and that `/etc` can't be written but takes a configuration extension. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap.
 
 ## Not done yet
 
 - **Caddy's configuration is in the image**, so changing it needs a new image.
-- **No HTTPS**, until the machine has a name.

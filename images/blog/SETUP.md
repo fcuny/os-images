@@ -41,19 +41,23 @@ gcloud compute firewall-rules delete default-allow-icmp default-allow-internal d
 gcloud compute networks delete default --project $PROJECT --quiet
 ```
 
-The blog's own network has only IPv6, and one firewall rule: port 80 and ICMPv6 (protocol 58, which path MTU discovery needs). The reserved address keeps the VM's address when it's recreated. Static IPv6 addresses were in Preview: if `addresses create` fails, `gcloud beta` has it.
+The blog's own network has only IPv6, and one firewall rule: ports 80 and 443, and ICMPv6 (protocol 58, which path MTU discovery needs). The rule was first made with port 80 only; `gcloud compute firewall-rules update blog-allow-http --project $PROJECT --allow tcp:80,tcp:443,58` added 443 when the site moved to HTTPS. The reserved address keeps the VM's address when it's recreated. Static IPv6 addresses were in Preview: if `addresses create` fails, `gcloud beta` has it.
 
 ```sh
 gcloud compute networks create blog --project $PROJECT --subnet-mode custom
 gcloud compute networks subnets create blog --project $PROJECT --network blog --region $REGION \
     --stack-type IPV6_ONLY --ipv6-access-type EXTERNAL
 gcloud compute firewall-rules create blog-allow-http --project $PROJECT --network blog --direction INGRESS \
-    --allow tcp:80,58 --source-ranges ::/0 --target-tags blog
+    --allow tcp:80,tcp:443,58 --source-ranges ::/0 --target-tags blog
 gcloud compute addresses create blog --project $PROJECT --region $REGION --subnet blog \
     --ip-version IPV6 --endpoint-type VM
 ```
 
 Why IPv6 only: an external IPv4 address costs about $3.65 a month, while IPv6 is free. The VM reaches everything it needs over IPv6, except ghcr.io, hence the copy of the OS image in Artifact Registry. Readers without IPv6 can't reach the VM.
+
+### The name
+
+`vm.fcuny.net` has an AAAA record in fcuny.net's DNS, on Cloudflare, for the reserved address (`gcloud compute addresses list --project $PROJECT`). It must stay DNS only, without Cloudflare's proxy: Let's Encrypt checks the machine itself, and TLS ends on the machine. It has no A record, since the machine has no IPv4 address.
 
 ## 3. Storage
 

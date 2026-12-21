@@ -30,7 +30,7 @@ case $name in sealed-demo|blog) ;; *) echo "no checks for $name" >&2; exit 2;; e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd)
 work=$(mktemp -d)
-ssh_port=2222 http_port=8080
+ssh_port=2222 http_port=8080 https_port=8443
 image=localhost/$name
 # 10.0.2.2 is the host, as the VM sees it through qemu's user network.
 target=10.0.2.2:5000/$name:latest
@@ -94,6 +94,11 @@ if [ "$name" = blog ]; then
     transfer=$(sed 's#^Path=https://.*#Path=http://10.0.2.2:9000/#' \
         "$work/image/rootfs/usr/lib/sysupdate.site.d/10-site.transfer" | grep -v '^#' | sed -z 's/\n/\\n/g')
     site_transfer=$(printf 'f+ /run/sysupdate.site.d/10-site.transfer 0644 root root - %s\n' "$transfer" | base64 -w0)
+    # Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
+    # which would check the real machine and fail.
+    site_name=$(sed -n 's/^\([a-z0-9.-]*\) {$/\1/p' "$work/image/rootfs/etc/caddy/Caddyfile")
+    [ -n "$site_name" ] || fail "no site name in the Caddyfile"
+    caddy_options=$(printf '[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n' | base64 -w0)
 fi
 
 step "Getting bootc"
@@ -176,12 +181,13 @@ start_vm() { # KEY: boot with firmware that trusts ours or other
         -drive if=pflash,format=raw,unit=1,file="$work/$1.fd" \
         -chardev socket,id=tpm,path="$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
         -device virtio-scsi-pci -drive if=none,id=hd,format=raw,file="$work/disk.raw" -device scsi-hd,drive=hd \
-        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80 \
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443 \
         -device virtio-rng-pci -device virtio-serial-pci \
         -chardev pipe,id=test,path="$work/vm" -device virtserialport,chardev=test,name=test \
         -smbios type=11,value=io.systemd.credential.binary:systemd.extra-unit.test-shell.service="$test_unit" \
         -smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target="$wants_test" \
         ${site_transfer:+-smbios type=11,value=io.systemd.credential.binary:tmpfiles.extra="$site_transfer"} \
+        ${caddy_options:+-smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.caddy.service="$caddy_options"} \
         -uuid "$guid" -display none -serial file:"$console" &
     qemu_pid=$!
 }
@@ -231,10 +237,18 @@ check_sealed-demo() {
         -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
 }
 expected_page=$work/image/rootfs/usr/share/blog/index.html
+page() { # the site's page, over HTTPS, from Caddy's own certificate authority
+    curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/"
+}
 check_blog() { # VERSION
-    local listening caddy
-    curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" > "$work/page.html" || fail "no answer from the web server"
+    local listening caddy redirect tries=20
+    # Caddy signs the certificate in the background as it starts.
+    until page > "$work/page.html" 2>/dev/null || [ $((tries -= 1)) -eq 0 ]; do sleep 1; done
+    page > "$work/page.html" || fail "no answer over HTTPS"
     cmp "$work/page.html" "$expected_page" || fail "not the page of $expected_page"
+    redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 -H "Host: $site_name" \
+        "http://127.0.0.1:$http_port/")
+    [ "$redirect" = "308 https://$site_name/" ] || fail "port 80 doesn't redirect to HTTPS: $redirect"
     # shellcheck disable=SC2016
     [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
     # Caddy warns that the test's shell has no HOME.
@@ -251,7 +265,7 @@ check_blog() { # VERSION
     # systemd-resolved answers for _gateway itself, so this needs nothing outside the VM.
     vm 'getent -s dns hosts _gateway && resolvectl dns | grep 10.0.2.3' || fail "no name resolution"
     listening=$(vm "ss -Hltn | awk '{print \$4}' | grep -vE '^(127\.|\[::1\])' | sort -u")
-    [ "$listening" = '*:80' ] || fail "listening on more than port 80: $listening"
+    [ "$listening" = "$(printf '*:443\n*:80')" ] || fail "listening on more than ports 80 and 443: $listening"
     [ "$(vm 'stat -c %U:%a /var/lib/caddy')" = caddy:700 ] || fail "Caddy's directory isn't its own"
 }
 
@@ -270,7 +284,7 @@ update_site() {
         { vm 'journalctl -b -u site-update --no-pager | tail -30' >&2; fail "site-update.service failed"; }
 }
 serves() { # SITE
-    curl -fsS --max-time 10 "http://127.0.0.1:$http_port/" | cmp -s - "$work/sites/$1/index.html"
+    page | cmp -s - "$work/sites/$1/index.html"
 }
 if [ "$name" = blog ]; then
     step "Updating the website"
@@ -286,7 +300,7 @@ if [ "$name" = blog ]; then
     # Caddy keeps answering while the site changes under it.
     rm -f "$work/stop"
     while [ ! -e "$work/stop" ]; do
-        curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$http_port/" && echo ok || echo failed
+        page > /dev/null && echo ok || echo failed
     done > "$work/load.log" &
     load_pid=$!
     publish 4 4
