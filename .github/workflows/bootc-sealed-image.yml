@@ -1,23 +1,32 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Build the sealed demo on a published bootc image (examples/sealed-demo, sealing/) and publish it to
-# ghcr.io as debian-bootc-sealed:vVERSION and :latest, for arm64 and amd64.
+# Seal an image on a published bootc image (sealing/) and publish it to ghcr.io as vVERSION and :latest:
+# - sealed-demo: examples/sealed-demo, as debian-bootc-sealed, for arm64 and amd64
+# - blog: images/blog, as blog, for amd64 only, since the blog runs on an x86 machine
 # The amd64 image is also installed on a disk, for scripts/bootc/gce-image.
 #
-# The build jobs run in the secureboot environment, which needs a reviewer's
-# approval before they start. It holds two keys as secrets:
-# SECUREBOOT_KEY (certificate examples/sealed-demo/secureboot.crt) signs what the
-# firmware boots, and PCR_SIGNING_KEY (public key examples/sealed-demo/pcr-signing.pem)
-# signs the boot measurements that unlock /var.
+# The boot test runs first (bootc-test.yml), on this commit with throwaway keys. It checks the same build,
+# not the bytes published here.
+#
+# Each image has its own environment and keys: secureboot for the demo, blog-secureboot for the blog. Both
+# need a reviewer's approval before the build starts. Each holds two keys as secrets: SECUREBOOT_KEY
+# (certificate secureboot.crt in the image's directory) signs what the firmware boots, and PCR_SIGNING_KEY
+# (public key pcr-signing.pem) signs the boot measurements that unlock /var. Separate keys keep the blog's
+# firmware from booting the demo, which takes SSH logins, and its TPM from unlocking /var for it.
 name: bootc sealed image
 
 on:
   workflow_dispatch:
     inputs:
+      image:
+        description: The image to seal and publish.
+        type: choice
+        options: [sealed-demo, blog]
+        default: sealed-demo
       version:
         description: Version of the sealed image, a whole number.
         required: true
       base:
-        description: Version of the bootc image to seal, a whole number. Defaults to the sealed image's version.
+        description: Version of the bootc image to seal, a whole number. The demo defaults to its own version. The blog needs one.
         required: false
 
 permissions:
@@ -26,32 +35,48 @@ permissions:
 
 env:
   VERSION: ${{ inputs.version }}
-  BASE_VERSION: ${{ inputs.base || inputs.version }}
+  BASE_VERSION: ${{ inputs.base || (inputs.image == 'sealed-demo' && inputs.version || '') }}
   BASE: ghcr.io/${{ github.repository }}/debian-bootc
-  IMAGE: ghcr.io/${{ github.repository }}/debian-bootc-sealed
+  IMAGE: ghcr.io/${{ github.repository }}/${{ inputs.image == 'blog' && 'blog' || 'debian-bootc-sealed' }}
+  DIR: ${{ inputs.image == 'blog' && 'images/blog' || 'examples/sealed-demo' }}
 
 jobs:
+  # Before the test and the approval, so a typo fails at once.
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      arches: ${{ steps.plan.outputs.arches }}
+    steps:
+      - name: Check the versions and pick the architectures
+        id: plan
+        run: |
+          for v in "$VERSION" "$BASE_VERSION"; do
+              case $v in ''|*[!0-9]*) echo "versions must be whole numbers, and the blog needs a base: '$v'" >&2; exit 1;; esac
+          done
+          arm='{"arch":"arm64","runner":"ubuntu-26.04-arm"}' amd='{"arch":"amd64","runner":"ubuntu-26.04"}'
+          if [ "${{ inputs.image }}" = blog ]; then
+              echo "matrix=[$amd]" >> "$GITHUB_OUTPUT"; echo "arches=amd64" >> "$GITHUB_OUTPUT"
+          else
+              echo "matrix=[$arm,$amd]" >> "$GITHUB_OUTPUT"; echo "arches=arm64 amd64" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: plan
+    uses: ./.github/workflows/bootc-test.yml
+
   build:
+    needs: [plan, test]
     strategy:
       matrix:
-        include:
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-          - arch: amd64
-            runner: ubuntu-26.04
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     name: build (${{ matrix.arch }})
-    environment: secureboot
+    environment: ${{ inputs.image == 'blog' && 'blog-secureboot' || 'secureboot' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Check the version
-        run: |
-          for v in "$VERSION" "$BASE_VERSION"; do
-              case $v in ''|*[!0-9]*) echo "versions must be whole numbers: $v" >&2; exit 1;; esac
-          done
 
       - name: Install podman
         run: |
@@ -69,8 +94,8 @@ jobs:
           trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
           printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
-          scripts/bootc/seal examples/sealed-demo "$BASE:v$BASE_VERSION" "$IMAGE:v$VERSION-${{ matrix.arch }}" \
-              "$key" "$pcr_key"
+          scripts/bootc/seal "$DIR" "$BASE:v$BASE_VERSION" "$IMAGE:v$VERSION-${{ matrix.arch }}" \
+              "$key" "$pcr_key" --build-arg IMAGE_VERSION="$VERSION"
 
       - name: Push
         env:
@@ -79,19 +104,21 @@ jobs:
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           podman push "$IMAGE:v$VERSION-${{ matrix.arch }}"
 
-  # Runs once both images are published, so a version always has both.
+  # Runs once every architecture is published, so a version always has them all.
   publish:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-26.04
     steps:
-      - name: Publish one name for both architectures
+      - name: Publish one name for all architectures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHES: ${{ needs.plan.outputs.arches }}
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          podman manifest create both "docker://$IMAGE:v$VERSION-arm64" "docker://$IMAGE:v$VERSION-amd64"
-          podman manifest push --all both "docker://$IMAGE:v$VERSION"
-          podman manifest push --all both "docker://$IMAGE:latest"
+          podman manifest create all
+          for arch in $ARCHES; do podman manifest add all "docker://$IMAGE:v$VERSION-$arch"; done
+          podman manifest push --all all "docker://$IMAGE:v$VERSION"
+          podman manifest push --all all "docker://$IMAGE:latest"
 
   # bootc install runs the image's own bootc, so it needs an amd64 machine: the
   # workbench on an Apple silicon Mac only installs arm64 images.
@@ -114,7 +141,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bootc-sealed-${{ inputs.version }}-amd64
+          name: ${{ inputs.image == 'blog' && 'blog' || 'bootc-sealed' }}-${{ inputs.version }}-amd64
           path: ${{ runner.temp }}/disk.tar.gz
           retention-days: 7
           compression-level: 0
