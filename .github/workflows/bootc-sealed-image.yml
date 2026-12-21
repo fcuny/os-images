@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Seal an image on a published bootc image (sealing/) and publish it to ghcr.io as vVERSION and :latest:
 # - sealed-demo: examples/sealed-demo, as debian-bootc-sealed, for arm64 and amd64
-# - blog: images/blog, as blog, for amd64 only, since the blog runs on an x86 machine
+# - blog: images/blog, as blog, for amd64 only, since the blog runs on an x86 machine. It's also pushed to
+#   Artifact Registry in the blog's Google Cloud project, which the blog's VM tracks: the VM has only IPv6,
+#   and ghcr.io has no IPv6 address.
 # The amd64 image is also installed on a disk, for scripts/bootc/gce-image.
 #
 # The boot test runs first (bootc-test.yml), on this commit with throwaway keys. It checks the same build,
@@ -39,6 +41,8 @@ env:
   BASE: ghcr.io/${{ github.repository }}/debian-bootc
   IMAGE: ghcr.io/${{ github.repository }}/${{ inputs.image == 'blog' && 'blog' || 'debian-bootc-sealed' }}
   DIR: ${{ inputs.image == 'blog' && 'images/blog' || 'examples/sealed-demo' }}
+  # Where hosts installed from the disk get their updates.
+  TARGET: ${{ inputs.image == 'blog' && 'us-west1-docker.pkg.dev/fcuny-blog/os/blog' || format('ghcr.io/{0}/debian-bootc-sealed', github.repository) }}
 
 jobs:
   # Before the test and the approval, so a typo fails at once.
@@ -73,6 +77,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     name: build (${{ matrix.arch }})
     environment: ${{ inputs.image == 'blog' && 'blog-secureboot' || 'secureboot' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,6 +111,23 @@ jobs:
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           podman push "$IMAGE:v$VERSION-${{ matrix.arch }}"
+
+      # Google Cloud gives this job a token only in the blog-secureboot environment
+      # of this repository, and the token can only write to that one repository.
+      - name: Authenticate to Google Cloud
+        if: inputs.image == 'blog'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: fcuny-blog
+          workload_identity_provider: projects/396377749638/locations/global/workloadIdentityPools/github/providers/os-images
+
+      # One architecture, so no manifest list: the image itself, under both names.
+      - name: Push to Artifact Registry
+        if: inputs.image == 'blog'
+        run: |
+          gcloud auth print-access-token | podman login -u oauth2accesstoken --password-stdin "${TARGET%%/*}"
+          podman push "$IMAGE:v$VERSION-${{ matrix.arch }}" "docker://$TARGET:v$VERSION"
+          podman push "$IMAGE:v$VERSION-${{ matrix.arch }}" "docker://$TARGET:latest"
 
   # Runs once every architecture is published, so a version always has them all.
   publish:
@@ -136,7 +161,7 @@ jobs:
       - name: Install on a disk
         run: |
           sudo podman pull -q "$IMAGE:v$VERSION"
-          sudo scripts/bootc/install-disk "$IMAGE:v$VERSION" "$IMAGE:latest" "$RUNNER_TEMP/disk.raw"
+          sudo scripts/bootc/install-disk "$IMAGE:v$VERSION" "$TARGET:latest" "$RUNNER_TEMP/disk.raw"
           sudo tar --format=oldgnu -Sczf "$RUNNER_TEMP/disk.tar.gz" -C "$RUNNER_TEMP" disk.raw
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

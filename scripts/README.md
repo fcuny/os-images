@@ -24,6 +24,8 @@ The `gce-*` scripts use this repository's project by default (`scripts/gce-env`)
 | `GCE_BUCKET` | `os-images-515517-images` | a private bucket for the image upload |
 | `GCE_UPDATES_BUCKET` | none | a public bucket for the mkosi image's update files (Cloud Storage can't make one folder of a bucket public) |
 
+`BLOG=1` switches the defaults to the blog's project, `fcuny-blog`, and its bucket, `fcuny-blog-images` (see [the blog image](../images/blog/README.md#run-it-on-gce)).
+
 Set them in your shell to use your own project:
 
 ```sh

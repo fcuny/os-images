@@ -6,6 +6,9 @@
 # on a 20G disk: its first boot makes the encrypted /var in the space past the image's 10G.
 # ARCH=amd64 starts bootc-sealed-amd64, an e2-micro, from image bootc-sealed-VERSION-amd64.
 # The e2-micro and its disk fit GCP's free tier, which has one per month in GCE_ZONE's region.
+# BLOG=1 starts blog, an e2-micro, from image blog-VERSION, in the blog's project. It has only IPv6: the
+# reserved external address named blog, in the subnet named blog, whose firewall lets in port 80 for the
+# network tag blog. Recreating the VM (delete, then this) keeps the address.
 set -eu
 . "$(dirname "$0")/../lib.sh"
 . "$(dirname "$0")/../gce-env"
@@ -18,10 +21,19 @@ arm64) machine=c4a-standard-1 disk=hyperdisk-balanced;;
 amd64) machine=e2-micro disk=pd-standard vm=$vm-amd64 image=$image-amd64;;
 *) echo "ARCH is arm64 or amd64, not $ARCH" >&2; exit 2;;
 esac
+nic=nic-type=GVNIC format='value(networkInterfaces[0].accessConfigs[0].natIP)'
+set --
+if [ -n "${BLOG:-}" ]; then
+    vm=blog image=blog-$v machine=e2-micro disk=pd-standard size=20GB shielded=--shielded-secure-boot
+    address=$(gcloud compute addresses describe blog --project "$GCE_PROJECT" --region "$GCE_REGION" \
+        --format 'value(address)')
+    nic=$nic,subnet=blog,stack-type=IPV6_ONLY,ipv6-network-tier=PREMIUM,external-ipv6-address=$address,external-ipv6-prefix-length=96
+    format='value(networkInterfaces[0].ipv6AccessConfigs[0].externalIpv6)'
+    set -- --tags blog
+fi
 gcloud compute instances create "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
     --machine-type "$machine" --image "$image" \
     --boot-disk-type "$disk" --boot-disk-size "$size" \
-    --network-interface nic-type=GVNIC \
-    "$shielded" --shielded-vtpm --shielded-integrity-monitoring
-gcloud compute instances describe "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
-    --format 'value(networkInterfaces[0].accessConfigs[0].natIP)'
+    --network-interface "$nic" \
+    "$shielded" --shielded-vtpm --shielded-integrity-monitoring "$@"
+gcloud compute instances describe "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" --format "$format"

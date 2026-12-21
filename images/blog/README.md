@@ -37,6 +37,19 @@ gh workflow run bootc-sealed-image.yml -f image=blog -f version=1 -f base=5
 
 A bad update isn't rolled back: the machine is recreated from a good image.
 
+## Run it on GCE
+
+The blog runs on an e2-micro in its own project, `fcuny-blog`, with only IPv6: a reserved external address, `blog`, in a subnet and network of the same name, whose one firewall rule lets in port 80 and ICMPv6. ghcr.io has no IPv6 address, so the publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy. The site comes from `storage.googleapis.com`, which has IPv6.
+
+`BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
+
+```sh
+BLOG=1 scripts/bootc/gce-image 2   # the image blog-2, with images/blog/secureboot.crt as PK, KEK and db
+BLOG=1 scripts/bootc/gce-vm 2      # the VM blog, with Secure Boot on; prints its IPv6 address
+```
+
+To recover from a bad update, delete the VM and run `gce-vm` again with a good version. It keeps the address. `/var` starts empty, sealed to a new vTPM, so Caddy serves the placeholder until `site-update` downloads the site, about a minute after boot.
+
 ## Updating Caddy
 
 The `Containerfile` pins Caddy's version and the checksum of its package, so nothing updates it by itself. Before changing them, check that Caddy's release workflow signed the package:
