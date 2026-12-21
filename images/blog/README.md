@@ -23,6 +23,12 @@ Known limits:
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
 
+## OS updates
+
+`os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The reboot takes the site down for about 15 seconds. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
+
+A bad update isn't rolled back: the machine is recreated from a good image.
+
 ## Updating Caddy
 
 The `Containerfile` pins Caddy's version and the checksum of its package, so nothing updates it by itself. Before changing them, check that Caddy's release workflow signed the package:
@@ -47,4 +53,3 @@ The **bootc test** workflow builds the image, seals it with throwaway keys and b
 - **It isn't published.** It needs its own signing keys (`secureboot.crt` and `pcr-signing.pem` in this directory) and a workflow that uses them.
 - **Caddy's configuration is in the image**, so changing it needs a new image.
 - **No HTTPS**, until the machine has a name.
-- **OS updates are by hand**, and nobody can log in to start one. They need a timer.

@@ -7,7 +7,8 @@
 # The VM looks like an e2-micro: 1 GB of memory, a virtio-scsi disk. The test checks that
 # - Secure Boot is on with our key, /var is encrypted, and no unit failed
 # - the image does its job (check_sealed-demo, check_blog)
-# - /var unlocks again after a reboot, and after an update to a new image
+# - /var unlocks again after a reboot, and after an update to a new image (for the blog, through its own
+#   os-update.service, which reboots only when there is an update)
 # - firmware that trusts another key refuses to boot the disk
 # - for the blog: the VM downloads the website, takes only images signed with its key, and swaps them in
 #   while Caddy keeps answering
@@ -303,12 +304,26 @@ check 1
 [ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in a reboot"
 
 step "Updating to version 2"
-vm 'set -e; systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
-    > "$out/upgrade.log" 2>&1 || { cat "$out/upgrade.log" >&2; fail "bootc upgrade"; }
-tail -12 "$out/upgrade.log"
-reboot_vm
+if [ "$name" = blog ]; then
+    # What the timer starts at 04:00: it downloads, stages and reboots by itself.
+    vm 'systemctl is-active -q os-update.timer' || fail "the OS update timer isn't active"
+    vm 'systemctl start --no-block os-update.service'
+    wait_boot
+    vm 'journalctl -b -1 -u os-update --no-pager' > "$out/upgrade.log" 2>&1 || true
+else
+    vm 'set -e; systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
+        > "$out/upgrade.log" 2>&1 || { cat "$out/upgrade.log" >&2; fail "bootc upgrade"; }
+    tail -12 "$out/upgrade.log"
+    reboot_vm
+fi
 check 2
 [ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in an update"
+if [ "$name" = blog ]; then
+    boot_id=$(vm 'cat /proc/sys/kernel/random/boot_id')
+    vm 'systemctl start os-update.service' ||
+        { vm 'journalctl -b -u os-update --no-pager' >&2; fail "os-update.service failed with no update"; }
+    [ "$(vm 'cat /proc/sys/kernel/random/boot_id')" = "$boot_id" ] || fail "rebooted with no update"
+fi
 stop_vm
 
 step "Booting with firmware that trusts another key"
