@@ -23,9 +23,17 @@ Known limits:
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
 
+## Publishing
+
+The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. `base` is required: it names the bootc image version to build on.
+
+```sh
+gh workflow run bootc-sealed-image.yml -f image=blog -f version=1 -f base=5
+```
+
 ## OS updates
 
-`os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The reboot takes the site down for about 15 seconds. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
+`os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The site is down for as long as the reboot takes. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
 
 A bad update isn't rolled back: the machine is recreated from a good image.
 
@@ -50,6 +58,5 @@ The **bootc test** workflow builds the image, seals it with throwaway keys and b
 
 ## Not done yet
 
-- **It isn't published.** It needs its own signing keys (`secureboot.crt` and `pcr-signing.pem` in this directory) and a workflow that uses them.
 - **Caddy's configuration is in the image**, so changing it needs a new image.
 - **No HTTPS**, until the machine has a name.
