@@ -31,6 +31,12 @@ The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to
 gh workflow run bootc-sealed-image.yml -f image=blog -f version=1 -f base=5
 ```
 
+## OS updates
+
+`os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The site is down for as long as the reboot takes. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
+
+A bad update isn't rolled back: the machine is recreated from a good image.
+
 ## Updating Caddy
 
 The `Containerfile` pins Caddy's version and the checksum of its package, so nothing updates it by itself. Before changing them, check that Caddy's release workflow signed the package:
@@ -54,4 +60,3 @@ The **bootc test** workflow builds the image, seals it with throwaway keys and b
 
 - **Caddy's configuration is in the image**, so changing it needs a new image.
 - **No HTTPS**, until the machine has a name.
-- **OS updates are by hand**, and nobody can log in to start one. They need a timer.

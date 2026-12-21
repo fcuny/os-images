@@ -1,0 +1,14 @@
+# Download the newest image of the OS, and reboot into it. bootc reboots only
+# if it staged something: with no update, the machine keeps running.
+# bootc's own bootc-fetch-apply-updates.timer never runs on the composefs
+# backend (https://github.com/bootc-dev/bootc/issues/2578), and would reboot
+# at any hour.
+[Unit]
+Description=Update the OS, and reboot into the update
+Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bootc upgrade --apply --quiet
