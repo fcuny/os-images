@@ -39,6 +39,8 @@ A bad update isn't rolled back: the machine is recreated from a good image.
 
 ## Run it on GCE
 
+[SETUP.md](SETUP.md) has the commands that created the project, network, buckets, registry, CI access and keys.
+
 The blog runs on an e2-micro in its own project, `fcuny-blog`, with only IPv6: a reserved external address, `blog`, in a subnet and network of the same name, whose one firewall rule lets in port 80 and ICMPv6. ghcr.io has no IPv6 address, so the publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy. The site comes from `storage.googleapis.com`, which has IPv6.
 
 `BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
