@@ -17,6 +17,9 @@ ARG CADDY_VERSION
 ADD https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.deb /caddy.deb
 
 FROM ${BASE}
+# The build has no terminal: debconf uses its noninteractive frontend instead
+# of warning about each interactive one it tries first.
+ARG DEBIAN_FRONTEND=noninteractive
 
 # Nobody logs in to this machine: a change is a new image.
 RUN apt-get purge -y -q openssh-server openssh-sftp-server

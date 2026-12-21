@@ -17,6 +17,9 @@
 ARG BASE
 
 FROM ${BASE} AS rootfs
+# The build has no terminal: debconf uses its noninteractive frontend instead
+# of warning about each interactive one it tries first.
+ARG DEBIAN_FRONTEND=noninteractive
 # systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
 # brings the TPM libraries that systemd loads when it needs them. The base
 # image's initramfs was built without it, so build it again.
@@ -44,6 +47,8 @@ RUN kver=$(ls /usr/lib/modules) && \
 
 # The signing tools stay out of the host image.
 FROM rootfs AS tools
+# Again for this stage: an ARG ends with its stage.
+ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends systemd-ukify sbsigntool && \
     apt-get clean
