@@ -8,7 +8,7 @@ Run them from the top of the repository. The walkthroughs are with the images: [
 
 - macOS on Apple silicon.
 - [c2vm](https://github.com/fcuny/c2vm) 0.2 or later, for builds. Set `C2VM` if the right one isn't first on your `PATH`.
-- qemu from Homebrew (`brew install qemu`), which ships the edk2 UEFI firmware.
+- qemu 11.2 or later from Homebrew (`brew install qemu`), which ships the edk2 UEFI firmware.
 - openssl, to make the demo key that signs the mkosi image's debug extension. `scripts/mkosi/build` makes it in `examples/mkosi/mkosi.key` the first time; it isn't committed.
 
 Builds run in a c2vm VM, the workbench, since mkosi and podman need Linux. Images boot on the Mac itself with qemu and Apple's hypervisor (`-accel hvf`). Booting inside c2vm would need nested virtualization, which only M3 and later chips have.

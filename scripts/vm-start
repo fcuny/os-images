@@ -8,7 +8,7 @@ set -eu
 ensure_key
 VM=${VM_DIR:-$STATE/vm}
 Q=${QEMU_SHARE:-$(brew --prefix qemu)/share/qemu}
-[ -f "$VM/vars.fd" ] || cp "$Q/edk2-arm-vars.fd" "$VM/vars.fd"
+[ -f "$VM/vars.fd" ] || cp "$Q/edk2-aarch64-vars.fd" "$VM/vars.fd"
 key=$(base64 < "$KEY.pub" | tr -d '\n')
 set --
 [ -z "${EXTRA_CMDLINE:-}" ] || set -- -smbios "type=11,value=io.systemd.stub.kernel-cmdline-extra=$EXTRA_CMDLINE"
