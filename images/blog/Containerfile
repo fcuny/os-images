@@ -21,8 +21,11 @@ FROM ${BASE}
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Nobody logs in to this machine: a change is a new image.
-RUN apt-get purge -y -q openssh-server openssh-sftp-server
+# Nobody logs in to this machine: a change is a new image. The purge leaves
+# sshd's user behind.
+RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
+    apt-get purge -y -q openssh-server openssh-sftp-server && \
+    userdel sshd
 
 # Before Caddy, so that its package finds the user instead of making one with
 # whatever number is free: /var keeps its files from one image to the next.
@@ -30,13 +33,14 @@ RUN apt-get purge -y -q openssh-server openssh-sftp-server
 # systemd-container brings systemd-sysupdate, which downloads the website.
 COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
 ARG CADDY_SHA256
-RUN --mount=type=bind,from=caddy,target=/run/caddy \
+RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
+    --mount=type=bind,from=caddy,target=/run/caddy \
     echo "$CADDY_SHA256  /run/caddy/caddy.deb" | sha256sum -c - && \
     systemd-sysusers blog.conf && \
     apt-get update -q && \
     apt-get install -y -q /run/caddy/caddy.deb media-types systemd-container && \
     apt-get clean && \
-    rm -rf /var/lib/apt /var/cache/apt /var/log/* /var/lib/caddy /usr/share/caddy
+    rm -rf /var/lib/apt /var/cache/* /var/log/* /var/lib/caddy /usr/share/caddy
 
 COPY rootfs/ /
 # The certificate of the key that signs the website's images. fcuny.net's CI

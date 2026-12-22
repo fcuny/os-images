@@ -24,9 +24,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 # brings the TPM libraries that systemd loads when it needs them. The base
 # image's initramfs was built without it, so build it again.
 # systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
-RUN apt-get update -q && \
+RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
+    apt-get update -q && \
     apt-get install -y -q --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
-    apt-get clean && rm -rf /var/lib/apt /var/cache/apt /var/log/*
+    apt-get clean && rm -rf /var/lib/apt /var/cache/* /var/log/*
 # No boot keeps the last one's /etc (setup-root-conf.toml). The base image's
 # "uninitialized" would make each one a first boot, with a new machine ID
 # and presets applied again. With the empty /etc/machine-id in rootfs,
@@ -90,4 +91,5 @@ RUN --mount=type=bind,from=split,target=/target \
 # The digest covers every file outside /boot, so the UKI can go in /boot.
 FROM split
 COPY --from=uki /out/ /boot/EFI/Linux/
-RUN bootc container lint
+# images/base/Containerfile says why these two lints are skipped.
+RUN bootc container lint --fatal-warnings --skip runtime-deps --skip var-tmpfiles
