@@ -40,13 +40,19 @@ FROM docker.io/library/debian:forky-slim
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=bootc / /
-# Before the first install: apt doesn't install recommended packages.
+# Before the first install: apt doesn't install recommended packages, and dpkg
+# leaves out podman's test helper.
 COPY rootfs/etc/apt/ /etc/apt/
+COPY rootfs/etc/dpkg/ /etc/dpkg/
 # Packages leave files in /run and /tmp. Both are empty at boot, so keep them
 # out of the image too.
+# INITRD=No: the kernel package doesn't run dracut, which a later step does.
+# The package's files in /boot go in this step, since a host would still
+# download them if a later one deleted them. The kernel stays in
+# /usr/lib/modules.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     apt-get update -q && \
-    apt-get install -y -q \
+    INITRD=No apt-get install -y -q \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
         "linux-image-cloud-$(dpkg --print-architecture)" dracut \
         libostree-1-1 composefs skopeo podman zstd \
@@ -56,7 +62,7 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     # bootc unpacks /var only at install, so dpkg's database there would
     # describe the installed version after an update. Keep it in the image
     # instead, where Fedora keeps rpm's; tmpfiles links it on older hosts.
-    rm -rf /var/lib/apt /var/cache/apt && \
+    rm -rf /var/lib/apt /var/cache/apt /boot/* && \
     mkdir -p /usr/lib/sysimage && mv /var/lib/dpkg /usr/lib/sysimage/dpkg && \
     ln -s ../../usr/lib/sysimage/dpkg /var/lib/dpkg
 
@@ -67,7 +73,7 @@ COPY rootfs/ /
 RUN kver=$(ls /usr/lib/modules) && \
     test -f /usr/lib/modules/"$kver"/vmlinuz && \
     dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
-    rm -rf /boot/* /run/lock /var/log/* /var/cache/* && \
+    rm -rf /run/lock /var/log/* /var/cache/* && \
     mkdir -p /sysroot
 
 # The image is mounted read-only. Directories that hold machine state
