@@ -114,7 +114,7 @@ fi
 build() { # VERSION
     step "Building version $1"
     podman build --no-hostname --no-hosts \
-        --build-arg BOOTC_FROM="$bootc_image" \
+        --build-arg BOOTC_FROM="$bootc_image" --build-arg VARIANT=no-initramfs \
         --build-arg IMAGE_VERSION="$1" --build-arg REGISTRY=10.0.2.2:5000 \
         -t "localhost/debian-bootc:v$1" "$work/base" > "$out/build-v$1.log" 2>&1 ||
         { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
@@ -125,6 +125,11 @@ build() { # VERSION
 }
 
 build 1
+# The image that boots by itself isn't booted here. This checks that it builds and passes bootc's lints.
+step "Building the base with its initramfs"
+podman build --no-hostname --no-hosts --build-arg BOOTC_FROM="$bootc_image" "$work/base" \
+    > "$out/build-bootable.log" 2>&1 ||
+    { tail -40 "$out/build-bootable.log" >&2; fail "building the base with its initramfs"; }
 step "Installing version 1"
 "$root/scripts/bootc/install-disk" "$image:v1" "$target" "$out/disk.raw" \
     > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }

@@ -14,7 +14,7 @@ How the image is built:
 - The kernel arguments come from `kargs.d` alone, since the command line is inside the UKI. `bootc install` adds nothing to it.
 - `systemd-tpm` measures the boot phases into PCR 11. The initramfs gets the TPM driver, the TPM libraries and `systemd-tpm2-generator` (`20-tpm.conf`): without the generator, the phase is measured before the driver loads, and silently skipped.
 - ukify predicts PCR 11 at the end of the initramfs and signs the value with the PCR key. A new image gets a new signature, so it still unlocks `/var`.
-- The kernel and the initramfs are only in the UKI. A side stage builds the initramfs, so sealing adds no layer with a second copy. The base image's own are deleted before the digest is computed, but a host still downloads them with the base's layers.
+- The kernel and the initramfs are only in the UKI. A side stage builds the initramfs, so sealing adds no layer with a second copy. The images are built on the base's `no-initramfs` variant, for the same reason. The base's `vmlinuz` is deleted before the digest is computed, but a host still downloads it with the base's packages.
 - `bootc install` checks the UKI's digest against what it installs, and stops if they differ.
 
 ## Not done yet
