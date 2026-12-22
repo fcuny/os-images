@@ -58,6 +58,9 @@ jobs:
           for v in "$VERSION" "$BASE_VERSION"; do
               case $v in ''|*[!0-9]*) echo "versions must be whole numbers, and the blog needs a base: '$v'" >&2; exit 1;; esac
           done
+          # Older versions of the bootc image only come with their initramfs.
+          skopeo inspect --raw "docker://$BASE:v$BASE_VERSION-no-initramfs" >/dev/null ||
+              { echo "no debian-bootc:v$BASE_VERSION-no-initramfs: publish a new version of the bootc image" >&2; exit 1; }
           arm='{"arch":"arm64","runner":"ubuntu-26.04-arm"}' amd='{"arch":"amd64","runner":"ubuntu-26.04"}'
           if [ "${{ inputs.image }}" = blog ]; then
               echo "matrix=[$amd]" >> "$GITHUB_OUTPUT"; echo "arches=amd64" >> "$GITHUB_OUTPUT"
@@ -102,7 +105,7 @@ jobs:
           trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
           printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
-          scripts/bootc/seal "$DIR" "$BASE:v$BASE_VERSION" "$IMAGE:v$VERSION-${{ matrix.arch }}" \
+          scripts/bootc/seal "$DIR" "$BASE:v$BASE_VERSION-no-initramfs" "$IMAGE:v$VERSION-${{ matrix.arch }}" \
               "$key" "$pcr_key" --build-arg IMAGE_VERSION="$VERSION"
 
       - name: Push

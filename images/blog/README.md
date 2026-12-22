@@ -25,10 +25,10 @@ Known limits:
 
 ## Publishing
 
-The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. `base` is required: it names the bootc image version to build on.
+The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. `base` is required: it names the bootc image version to build on, which needs a `no-initramfs` image (version 7 or later).
 
 ```sh
-gh workflow run bootc-sealed-image.yml -f image=blog -f version=1 -f base=5
+gh workflow run bootc-sealed-image.yml -f image=blog -f version=4 -f base=7
 ```
 
 ## OS updates

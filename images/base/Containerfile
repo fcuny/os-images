@@ -7,6 +7,9 @@ ARG BOOTC_VERSION=v1.17.5
 # Where the compiled bootc comes from: the stage below, or an image that an
 # earlier build made of the `bootc` stage (scripts/bootc/test-sealed).
 ARG BOOTC_FROM=builder
+# Which image to build: `bootable`, or `no-initramfs`, the same without its
+# initramfs. Sealing builds its own, and hosts would download both.
+ARG VARIANT=bootable
 
 FROM docker.io/library/debian:forky AS compile
 # The build has no terminal: debconf uses its noninteractive frontend instead
@@ -36,7 +39,7 @@ FROM ${BOOTC_FROM} AS bootc
 # slim is the same Debian without docs, man pages and translations. Its dpkg
 # settings (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is
 # installed here, and in images built FROM this one. Copyright files stay.
-FROM docker.io/library/debian:forky-slim
+FROM docker.io/library/debian:forky-slim AS no-initramfs
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=bootc / /
@@ -68,11 +71,9 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 
 COPY rootfs/ /
 
-# The kernel and initramfs live next to the kernel's modules; /boot stays empty.
-# Debian's kernel package already ships /usr/lib/modules/$kver/vmlinuz.
-RUN kver=$(ls /usr/lib/modules) && \
-    test -f /usr/lib/modules/"$kver"/vmlinuz && \
-    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
+# The kernel lives next to its modules, where Debian's package puts it. /boot
+# stays empty.
+RUN test -f /usr/lib/modules/"$(ls /usr/lib/modules)"/vmlinuz && \
     rm -rf /run/lock /var/log/* /var/cache/* && \
     mkdir -p /sysroot
 
@@ -92,6 +93,20 @@ RUN systemctl enable systemd-networkd systemd-resolved ssh
 RUN rm -f /etc/ssh/ssh_host_* /var/lib/dbus/machine-id && \
     echo uninitialized > /etc/machine-id
 
+# In a stage of its own, so that no-initramfs has no layer with it.
+# dracut copies /root into the initramfs. /root is a link to var/roothome,
+# which tmpfiles only creates at boot, and dracut can't copy a link whose
+# target is missing.
+FROM no-initramfs AS initramfs
+RUN kver=$(ls /usr/lib/modules) && \
+    mkdir -p /var/roothome /out/"$kver" && \
+    dracut --force --no-hostonly --reproducible --kver "$kver" /out/"$kver"/initramfs.img
+
+# bootc looks for the initramfs next to the kernel.
+FROM no-initramfs AS bootable
+COPY --from=initramfs /out/ /usr/lib/modules/
+
+FROM ${VARIANT}
 # Last, so that a new version only changes the final layers.
 # REGISTRY is the workbench's registry, which serves updates over plain HTTP.
 ARG REGISTRY

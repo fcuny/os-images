@@ -4,7 +4,8 @@
 # certificate enrolled as the firmware's only key, the machine boots this
 # image and nothing else. See bootc-sealed-images(7).
 #
-# BASE is the image to seal. Its /usr/lib/composefs/setup-root-conf.toml says
+# BASE is the image to seal, best built on a debian-bootc without its initramfs
+# (images/base/Containerfile): this makes its own. Its /usr/lib/composefs/setup-root-conf.toml says
 # how /etc is mounted, and has to keep the host's changes out of it: nothing
 # checks them.
 #
@@ -58,7 +59,7 @@ RUN --mount=type=secret,id=secureboot_key --mount=type=bind,from=keys,target=/ru
 
 # The kernel and the initramfs only live in the UKI. This stage makes them, so
 # that the image doesn't get a layer with another copy. The base image's
-# initramfs was built without systemd-tpm, so build it again.
+# initramfs, if it has one, was built without systemd-tpm.
 # dracut copies /root into the initramfs. Here /root is a link to
 # var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
 # link whose target is missing: it reports an error and goes on without
@@ -69,11 +70,12 @@ RUN kver=$(ls /usr/lib/modules) && \
     dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
     bootc container split-kernel-and-rootfs --rootfs / --output /kernel
 
-# The image without its UKI: what the digest covers. The base image's kernel
-# and initramfs never boot here, so they go before the digest is computed.
+# The image without its UKI: what the digest covers. The base image's kernel,
+# and its initramfs if it has one, never boot here, so they go before the
+# digest is computed.
 FROM rootfs AS sealed
 COPY --from=signed-boot /out/ /usr/lib/systemd/boot/efi/
-RUN rm /usr/lib/modules/*/vmlinuz /usr/lib/modules/*/initramfs.img
+RUN rm /usr/lib/modules/*/vmlinuz && rm -f /usr/lib/modules/*/initramfs.img
 
 # bootc container ukify computes the composefs digest of the tree in /target,
 # adds the kernel arguments from kargs.d, and runs ukify with the rest.
