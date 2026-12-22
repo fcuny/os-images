@@ -42,7 +42,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=bootc / /
 # Before the first install: apt doesn't install recommended packages.
 COPY rootfs/etc/apt/ /etc/apt/
-RUN apt-get update -q && \
+# Packages leave files in /run and /tmp. Both are empty at boot, so keep them
+# out of the image too.
+RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
+    apt-get update -q && \
     apt-get install -y -q \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
         "linux-image-cloud-$(dpkg --print-architecture)" dracut \
@@ -64,7 +67,7 @@ COPY rootfs/ /
 RUN kver=$(ls /usr/lib/modules) && \
     test -f /usr/lib/modules/"$kver"/vmlinuz && \
     dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
-    rm -rf /boot/* /var/log/* /var/cache/* && \
+    rm -rf /boot/* /run/lock /var/log/* /var/cache/* && \
     mkdir -p /sysroot
 
 # The image is mounted read-only. Directories that hold machine state
@@ -94,4 +97,10 @@ RUN if [ -n "$REGISTRY" ]; then \
     fi && \
     echo "$IMAGE_VERSION" > /usr/lib/demo-version
 LABEL containers.bootc=1 org.opencontainers.image.version=$IMAGE_VERSION
-RUN bootc container lint
+# A warning fails the build. The two skipped lints don't apply here:
+# - runtime-deps wants the ostree command, which bootc doesn't run with the
+#   composefs backend.
+# - var-tmpfiles lists what packages keep in /var. Only package scripts read
+#   it, in the images built FROM this one. A sealed host starts with an empty
+#   /var, so what it needs there has to come from tmpfiles.d.
+RUN bootc container lint --fatal-warnings --skip runtime-deps --skip var-tmpfiles
