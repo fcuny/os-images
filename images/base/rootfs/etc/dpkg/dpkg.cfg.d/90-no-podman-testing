@@ -1,0 +1,2 @@
+# A helper for podman's own tests, 36 MB, that Debian ships in the podman package.
+path-exclude /usr/libexec/podman/podman-testing

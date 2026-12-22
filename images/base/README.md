@@ -3,7 +3,7 @@
 The image is Debian testing (forky) for arm64 and amd64, built as a container image with podman, and installed and updated with bootc v1.17.5 on its composefs backend.
 
 - Debian doesn't publish a bootc base image, so the `Containerfile` builds one from `debian:forky-slim`. Debian doesn't package bootc either: the first stage builds it from its git tag.
-- The image has no docs, man pages or translations, only each package's copyright file: the slim image comes without them, and its dpkg settings skip them in every package installed later. apt doesn't install recommended packages (`90-no-recommends`). Images built `FROM` this one inherit both.
+- The image has no docs, man pages or translations, only each package's copyright file: the slim image comes without them, and its dpkg settings skip them in every package installed later. apt doesn't install recommended packages (`90-no-recommends`), and dpkg leaves out podman's 36 MB test helper (`90-no-podman-testing`). Images built `FROM` this one inherit all three.
 - An empty `/usr/lib/composefs/setup-root-conf.toml` marks the image for the composefs backend, and dracut adds bootc's module to the initramfs. The kernel and the initramfs live in `/usr/lib/modules/<version>/`, where bootc looks for them.
 - `bootc install to-disk` makes a GPT disk with an ESP and an ext4 root with fs-verity. The root holds the composefs object store, and a writable `/etc` and `/var` for each deployment. The boot entry has no `root=`: the initramfs finds the root by its partition type.
 - `/` is a read-only composefs mount, checked by fs-verity. `/root`, `/home`, `/srv`, `/mnt` and `/opt` are links into `/var`, since the image can't be written.
