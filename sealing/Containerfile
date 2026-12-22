@@ -21,8 +21,7 @@ FROM ${BASE} AS rootfs
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
 # systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
-# brings the TPM libraries that systemd loads when it needs them. The base
-# image's initramfs was built without it, so build it again.
+# brings the TPM libraries that systemd loads when it needs them.
 # systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     apt-get update -q && \
@@ -37,14 +36,6 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 # itself out of the layer. Its time is then different in the build and in the
 # pulled image, and so is the digest, and bootc refuses to install the image.
 COPY rootfs/ /
-# dracut copies /root into the initramfs. Here /root is a link to
-# var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
-# link whose target is missing: it reports an error and goes on without
-# /root. The base image ran dracut before it made the link.
-RUN kver=$(ls /usr/lib/modules) && \
-    mkdir /var/roothome && \
-    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
-    rmdir /var/roothome
 
 # The signing tools stay out of the host image.
 FROM rootfs AS tools
@@ -65,10 +56,24 @@ RUN --mount=type=secret,id=secureboot_key --mount=type=bind,from=keys,target=/ru
     sbsign --key /run/secrets/secureboot_key --cert /run/keys/secureboot.crt \
         --output "/out/systemd-boot$efi.efi.signed" "/usr/lib/systemd/boot/efi/systemd-boot$efi.efi"
 
-# The kernel and the initramfs move to /kernel: from now on they only live in the UKI.
-FROM rootfs AS split
+# The kernel and the initramfs only live in the UKI. This stage makes them, so
+# that the image doesn't get a layer with another copy. The base image's
+# initramfs was built without systemd-tpm, so build it again.
+# dracut copies /root into the initramfs. Here /root is a link to
+# var/roothome, which tmpfiles only creates at boot, and dracut can't copy a
+# link whose target is missing: it reports an error and goes on without
+# /root. The base image ran dracut before it made the link.
+FROM rootfs AS kernel
+RUN kver=$(ls /usr/lib/modules) && \
+    mkdir /var/roothome /kernel && \
+    dracut --force --no-hostonly --reproducible --kver "$kver" /usr/lib/modules/"$kver"/initramfs.img && \
+    bootc container split-kernel-and-rootfs --rootfs / --output /kernel
+
+# The image without its UKI: what the digest covers. The base image's kernel
+# and initramfs never boot here, so they go before the digest is computed.
+FROM rootfs AS sealed
 COPY --from=signed-boot /out/ /usr/lib/systemd/boot/efi/
-RUN mkdir /kernel && bootc container split-kernel-and-rootfs --rootfs / --output /kernel
+RUN rm /usr/lib/modules/*/vmlinuz /usr/lib/modules/*/initramfs.img
 
 # bootc container ukify computes the composefs digest of the tree in /target,
 # adds the kernel arguments from kargs.d, and runs ukify with the rest.
@@ -77,11 +82,12 @@ RUN mkdir /kernel && bootc container split-kernel-and-rootfs --rootfs / --output
 # before the system's own phases extend PCR 11 again. The UKI carries the
 # signature and the key's public half (pcr-signing.pem).
 FROM tools AS uki
-RUN --mount=type=bind,from=split,target=/target \
+RUN --mount=type=bind,from=sealed,target=/target \
+    --mount=type=bind,from=kernel,source=/kernel,target=/kernel \
     --mount=type=secret,id=secureboot_key --mount=type=bind,from=keys,target=/run/keys \
     --mount=type=secret,id=pcr_key \
-    mkdir /out && kver=$(ls /target/kernel) && \
-    bootc container ukify --rootfs /target --kernel-dir /target/kernel/"$kver" -- \
+    mkdir /out && kver=$(ls /kernel) && \
+    bootc container ukify --rootfs /target --kernel-dir /kernel/"$kver" -- \
         --output /out/"$kver".efi --signtool sbsign \
         --secureboot-private-key /run/secrets/secureboot_key \
         --secureboot-certificate /run/keys/secureboot.crt \
@@ -89,7 +95,7 @@ RUN --mount=type=bind,from=split,target=/target \
         --pcr-private-key /run/secrets/pcr_key --pcr-public-key /run/keys/pcr-signing.pem
 
 # The digest covers every file outside /boot, so the UKI can go in /boot.
-FROM split
+FROM sealed
 COPY --from=uki /out/ /boot/EFI/Linux/
 # images/base/Containerfile says why these two lints are skipped.
 RUN bootc container lint --fatal-warnings --skip runtime-deps --skip var-tmpfiles

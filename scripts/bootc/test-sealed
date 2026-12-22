@@ -138,6 +138,10 @@ build 2
 step "Publishing version 2"
 podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2 >/dev/null
 podman push -q --tls-verify=false "$image:v2" "localhost:5000/$name:latest"
+echo "Compressed layers, in MiB:"
+skopeo inspect --tls-verify=false --format '{{range .LayersData}}{{println .Size}}{{end}}' \
+    "docker://localhost:5000/$name:latest" |
+    awk 'NF { printf "%.1f ", $1 / 1048576; total += $1 } END { printf "\ntotal %.1f\n", total / 1048576 }'
 
 # The first boot makes /var in the space past the image's 10G.
 cp --sparse=always "$out/disk.raw" "$work/disk.raw"
