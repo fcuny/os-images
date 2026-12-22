@@ -9,6 +9,9 @@ ARG BOOTC_VERSION=v1.17.5
 ARG BOOTC_FROM=builder
 
 FROM docker.io/library/debian:forky AS compile
+# The build has no terminal: debconf uses its noninteractive frontend instead
+# of warning about each interactive one it tries first.
+ARG DEBIAN_FRONTEND=noninteractive
 ARG BOOTC_VERSION
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends \
@@ -34,6 +37,8 @@ FROM ${BOOTC_FROM} AS bootc
 # settings (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is
 # installed here, and in images built FROM this one. Copyright files stay.
 FROM docker.io/library/debian:forky-slim
+# Again for this stage: an ARG ends with its stage.
+ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=bootc / /
 # Before the first install: apt doesn't install recommended packages.
 COPY rootfs/etc/apt/ /etc/apt/
