@@ -24,7 +24,10 @@ The website can also come as a program that serves it, in an image signed with t
 
 - **Without a server that answers**, Caddy serves the static site.
 - **The site key can now run code**, so the service is confined: the program sees only its own image, and has no network, no privileges and 128 MB of memory. It can still answer anything to the site's visitors.
-- **Nothing downloads the server's image yet.**
+- **Download:** `server-update.timer` runs `server-update.service` every five minutes. It takes the newest `server_VERSION.raw` from the bucket's `server/` directory, which has its own `SHA256SUMS`.
+- **Check:** the image must be signed, and hold its own version: `IMAGE_ID=blog-server` and `IMAGE_VERSION=VERSION` in `/usr/lib/os-release`. An old image can't come back under a newer name. A new machine has nothing to compare with, so it takes an old image under its own name.
+- **Swap:** the server restarts from the new image. Requests wait in the socket meanwhile.
+- **Rollback:** if the server doesn't answer, the previous image comes back, and the bad one isn't tried again. For a server that answers but is wrong, publish a newer image.
 
 Known limits:
 - **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. The site key matters only where `site-update` puts what it downloads. The kernel also trusts the Secure Boot key for these signatures.
@@ -77,7 +80,7 @@ shasum -a 256 "$deb"
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, and that Caddy serves the static site when it's down or its image is refused.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down.
 
 ## Not done yet
 

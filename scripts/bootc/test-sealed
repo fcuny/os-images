@@ -12,8 +12,8 @@
 # - firmware that trusts another key refuses to boot the disk
 # - for the blog: the VM downloads the website, takes only images signed with its key, and swaps them in
 #   while Caddy keeps answering
-# - for the blog: the website's server runs from a signed image, confined, and Caddy serves the static site
-#   when the server is down
+# - for the blog: the website's server runs confined, from an image with the right signature and version. A
+#   broken one is rolled back, and Caddy serves the static site when the server is down
 # On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
 #
 # The blog image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
@@ -78,11 +78,16 @@ if [ "$name" = blog ]; then
     mkdir -p "$work/sites/unsigned.d"
     for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
     cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
-    # A stand-in for the website's server, in an image with the directories that systemd mounts over.
-    mkdir -p "$work/servers/1"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
-    echo ID=blog-server > "$work/servers/1/usr/lib/os-release"
-    CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags '-X main.version=1' \
-        -o "$work/servers/1/usr/bin/site" "$root/scripts/blog/test-server/main.go" || fail "building the test server"
+    # Stand-ins for the website's server, in images with the directories that systemd mounts over. The
+    # broken one is an empty file.
+    for n in 2 4 5; do
+        mkdir -p "$work/servers/$n"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
+        printf 'IMAGE_ID=blog-server\nIMAGE_VERSION=%s\n' "$n" > "$work/servers/$n/usr/lib/os-release"
+        CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags "-X main.version=$n" \
+            -o "$work/servers/$n/usr/bin/site" "$root/scripts/blog/test-server/main.go" ||
+            fail "building the test server"
+    done
+    : > "$work/servers/4/usr/bin/site"
     podman run --rm -v "$root/scripts/blog:/s:ro" -v "$work:/w" docker.io/library/debian:forky sh -c '
         set -e
         apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
@@ -93,17 +98,22 @@ if [ "$name" = blog ]; then
         /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
         /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw
         cd /w/servers
-        /s/site-image 1 /w/site-signing.key /w/site-signing.crt server-1.raw
-        /s/site-image 1 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw' > "$out/sites.log" 2>&1 ||
+        /s/site-image 2 /w/site-signing.key /w/site-signing.crt server-2.raw
+        /s/site-image 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
+        /s/site-image 5 /w/site-signing.key /w/site-signing.crt server-5.raw
+        /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw' > "$out/sites.log" 2>&1 ||
         { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
     # What the VM downloads from: a stand-in for the bucket, on the host.
-    mkdir "$work/bucket"; : > "$work/bucket/SHA256SUMS"
+    mkdir -p "$work/bucket/server"; touch "$work/bucket/SHA256SUMS" "$work/bucket/server/SHA256SUMS"
     python3 -m http.server -b 127.0.0.1 -d "$work/bucket" 9000 > "$out/bucket.log" 2>&1 &
     bucket_pid=$!
-    # The image's transfer, pointed at it. tmpfiles writes it to /run at boot, where it wins over /usr/lib.
-    transfer=$(sed 's#^Path=https://.*#Path=http://10.0.2.2:9000/#' \
-        "$work/image/rootfs/usr/lib/sysupdate.site.d/10-site.transfer" | grep -v '^#' | sed -z 's/\n/\\n/g')
-    site_transfer=$(printf 'f+ /run/sysupdate.site.d/10-site.transfer 0644 root root - %s\n' "$transfer" | base64 -w0)
+    # The image's transfers, pointed at it. tmpfiles writes them to /run at boot, where they win over /usr/lib.
+    transfer() { # FILE: the tmpfiles line for it
+        printf 'f+ /run/%s 0644 root root - %s\n' "$1" "$(sed 's#^Path=https://[^/]*/[^/]*/#Path=http://10.0.2.2:9000/#' \
+            "$work/image/rootfs/usr/lib/$1" | grep -v '^#' | sed -z 's/\n/\\n/g')"
+    }
+    site_transfer=$({ transfer sysupdate.site.d/10-site.transfer
+        transfer sysupdate.server.d/10-server.transfer; } | base64 -w0)
     # Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
     # which would check the real machine and fail.
     site_name=$(sed -n 's/^\([a-z0-9.-]*\) {$/\1/p' "$work/image/rootfs/etc/caddy/Caddyfile")
@@ -330,21 +340,22 @@ if [ "$name" = blog ]; then
     serves 4 || fail "Caddy doesn't serve the newest site"
     expected_page=$work/sites/4/index.html
 
-    step "Running the website's server"
-    cp "$work"/servers/server-*.raw "$work/bucket/"
-    use_server() { # IMAGE: run the server from it
-        vm "set -e; mkdir -p /var/lib/blog/server; cd /var/lib/blog/server
-            /usr/lib/systemd/systemd-pull raw --direct --verify=no http://10.0.2.2:9000/$1 /var/lib/blog/server/$1
-            ln -sf $1 current.raw
-            systemctl stop blog-server.socket blog-server.service
-            systemctl reset-failed blog-server.socket blog-server.service 2>/dev/null || true
-            systemctl start blog-server.socket" || fail "can't set up the server's socket"
+    step "Updating the website's server"
+    update_server() { # IMAGE VERSION: put that test image in the bucket as that version, and update
+        cp "$work/servers/server-$1.raw" "$work/bucket/server/server_$2.raw"
+        (cd "$work/bucket/server" && sha256sum "server_$2.raw" > SHA256SUMS)
+        # systemd refuses more than five starts in ten seconds, unless the count is reset.
+        vm 'systemctl reset-failed server-update.service 2>/dev/null; systemctl start server-update.service' || { server_log; fail "server-update.service failed"; }
     }
-    use_server server-wrong.raw
-    serves 4 || fail "no static site while the server's image is refused"
-    vm 'systemctl is-failed -q blog-server.service' || fail "the server runs from an image signed with another key"
-    use_server server-1.raw
-    [ "$(page)" = "Server 1" ] || { vm 'journalctl -b -u blog-server --no-pager | tail -30' >&2; fail "the server doesn't answer"; }
+    server_log() { vm 'journalctl -b -u server-update -u blog-server --no-pager | tail -30' >&2; }
+    server_says() { [ "$(page)" = "Server $1" ] || { server_log; fail "$2"; }; }
+    # Only the test updates it: the timer would start a server that the test has stopped.
+    vm 'systemctl stop server-update.timer server-update.service'
+    update_server wrong 1
+    serves 4 || fail "no static site without a server"
+    ! vm 'test -e /var/lib/blog/server/current.raw' || fail "took a server signed with another key"
+    update_server 2 2
+    server_says 2 "the server doesn't answer"
     confined=$(curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" \
         "https://$site_name:$https_port/confined")
     [ "$confined" = yes ] || fail "the server isn't confined: $confined"
@@ -353,8 +364,23 @@ if [ "$name" = blog ]; then
     status=$(curl -sS -k -o /dev/null -w '%{http_code}' --max-time 10 \
         --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/missing")
     [ "$status" = 404 ] || fail "a missing page gives $status without the server"
-    # The reboot below starts the socket again.
-    echo "Server 1" > "$work/server-page"
+    vm 'systemctl start blog-server.socket'
+    update_server 2 3
+    ! vm 'test -e /var/lib/blog/server/server_3.raw' || fail "took an old server under a newer name"
+    update_server broken 4
+    server_says 2 "the previous server isn't back after a broken one"
+    [ "$(vm 'cat /var/lib/blog/server/rejected')" = server_4.raw ] || fail "the broken server isn't rejected"
+    # No request fails while a good server replaces another.
+    rm -f "$work/stop"
+    while [ ! -e "$work/stop" ]; do page || echo failed; done > "$work/load.log" 2>/dev/null &
+    load_pid=$!
+    update_server 5 5
+    sleep 1; touch "$work/stop"; wait "$load_pid"
+    echo "During the restart:"; sort "$work/load.log" | uniq -c
+    ! grep -qv '^Server [25]$' "$work/load.log" || fail "requests failed while the server restarted"
+    server_says 5 "the new server doesn't answer"
+    # The reboot below starts it again.
+    echo "Server 5" > "$work/server-page"
     expected_page=$work/server-page
 fi
 

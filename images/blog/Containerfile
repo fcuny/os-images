@@ -31,6 +31,7 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 # whatever number is free: /var keeps its files from one image to the next.
 # media-types tells Caddy the content type of less common files.
 # systemd-container brings systemd-sysupdate, which downloads the website.
+# server-update asks the website's server for a page with curl.
 COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
 ARG CADDY_SHA256
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
@@ -38,7 +39,7 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     echo "$CADDY_SHA256  /run/caddy/caddy.deb" | sha256sum -c - && \
     systemd-sysusers blog.conf && \
     apt-get update -q && \
-    apt-get install -y -q /run/caddy/caddy.deb media-types systemd-container && \
+    apt-get install -y -q /run/caddy/caddy.deb curl media-types systemd-container && \
     apt-get clean && \
     rm -rf /var/lib/apt /var/cache/* /var/log/* /var/lib/caddy /usr/share/caddy
 
