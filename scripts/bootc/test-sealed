@@ -12,6 +12,8 @@
 # - firmware that trusts another key refuses to boot the disk
 # - for the blog: the VM downloads the website, takes only images signed with its key, and swaps them in
 #   while Caddy keeps answering
+# - for the blog: the website's server runs from a signed image, confined, and Caddy serves the static site
+#   when the server is down
 # On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
 #
 # The blog image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
@@ -76,6 +78,11 @@ if [ "$name" = blog ]; then
     mkdir -p "$work/sites/unsigned.d"
     for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
     cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
+    # A stand-in for the website's server, in an image with the directories that systemd mounts over.
+    mkdir -p "$work/servers/1"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
+    echo ID=blog-server > "$work/servers/1/usr/lib/os-release"
+    CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags '-X main.version=1' \
+        -o "$work/servers/1/usr/bin/site" "$root/scripts/blog/test-server/main.go" || fail "building the test server"
     podman run --rm -v "$root/scripts/blog:/s:ro" -v "$work:/w" docker.io/library/debian:forky sh -c '
         set -e
         apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
@@ -84,7 +91,10 @@ if [ "$name" = blog ]; then
         systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \
             --root=2 site-2.raw >/dev/null
         /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
-        /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw' > "$out/sites.log" 2>&1 ||
+        /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw
+        cd /w/servers
+        /s/site-image 1 /w/site-signing.key /w/site-signing.crt server-1.raw
+        /s/site-image 1 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw' > "$out/sites.log" 2>&1 ||
         { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
     # What the VM downloads from: a stand-in for the bucket, on the host.
     mkdir "$work/bucket"; : > "$work/bucket/SHA256SUMS"
@@ -319,6 +329,33 @@ if [ "$name" = blog ]; then
     ! grep -q failed "$work/load.log" || fail "requests failed while the site changed"
     serves 4 || fail "Caddy doesn't serve the newest site"
     expected_page=$work/sites/4/index.html
+
+    step "Running the website's server"
+    cp "$work"/servers/server-*.raw "$work/bucket/"
+    use_server() { # IMAGE: run the server from it
+        vm "set -e; mkdir -p /var/lib/blog/server; cd /var/lib/blog/server
+            /usr/lib/systemd/systemd-pull raw --direct --verify=no http://10.0.2.2:9000/$1 /var/lib/blog/server/$1
+            ln -sf $1 current.raw
+            systemctl stop blog-server.socket blog-server.service
+            systemctl reset-failed blog-server.socket blog-server.service 2>/dev/null || true
+            systemctl start blog-server.socket" || fail "can't set up the server's socket"
+    }
+    use_server server-wrong.raw
+    serves 4 || fail "no static site while the server's image is refused"
+    vm 'systemctl is-failed -q blog-server.service' || fail "the server runs from an image signed with another key"
+    use_server server-1.raw
+    [ "$(page)" = "Server 1" ] || { vm 'journalctl -b -u blog-server --no-pager | tail -30' >&2; fail "the server doesn't answer"; }
+    confined=$(curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" \
+        "https://$site_name:$https_port/confined")
+    [ "$confined" = yes ] || fail "the server isn't confined: $confined"
+    vm 'systemctl stop blog-server.socket blog-server.service'
+    serves 4 || fail "no static site without the server"
+    status=$(curl -sS -k -o /dev/null -w '%{http_code}' --max-time 10 \
+        --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/missing")
+    [ "$status" = 404 ] || fail "a missing page gives $status without the server"
+    # The reboot below starts the socket again.
+    echo "Server 1" > "$work/server-page"
+    expected_page=$work/server-page
 fi
 
 step "Rebooting"

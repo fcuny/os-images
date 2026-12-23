@@ -16,7 +16,15 @@ The website ships as a disk image, signed with its own key: an erofs partition w
 - **Check:** `site-update` mounts the new image with an image policy that requires a signature. If systemd refuses it, the image is deleted and Caddy keeps the one it has.
 - **Swap:** `systemctl mount-image` replaces the site in Caddy's own mount namespace, without a restart. `current.raw` points to the image Caddy mounts when it starts. Without an image, Caddy serves the placeholder page.
 
-Only Caddy sees the site, in `/usr/share/blog`. The rest of the machine sees the placeholder, so the site key can't change programs or configuration.
+Only Caddy sees the site, in `/usr/share/blog`. The rest of the machine sees the placeholder, so the site can't change its programs or configuration.
+
+### The server
+
+The website can also come as a program that serves it, in an image signed with the same key. `blog-server.service` runs `/usr/bin/site` from `/var/lib/blog/server/current.raw`, and Caddy sends it every request through a socket that systemd holds (`blog-server.socket`).
+
+- **Without a server that answers**, Caddy serves the static site.
+- **The site key can now run code**, so the service is confined: the program sees only its own image, and has no network, no privileges and 128 MB of memory. It can still answer anything to the site's visitors.
+- **Nothing downloads the server's image yet.**
 
 Known limits:
 - **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. The site key matters only where `site-update` puts what it downloads. The kernel also trusts the Secure Boot key for these signatures.
@@ -69,7 +77,7 @@ shasum -a 256 "$deb"
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, and that Caddy serves the static site when it's down or its image is refused.
 
 ## Not done yet
 
