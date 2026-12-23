@@ -25,7 +25,6 @@ PrivateUsers=yes
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 PrivateDevices=yes
-PrivateIPC=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -45,3 +44,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# In place of PrivateIPC=yes, which hangs the start: systemd opens the image
+# from inside that namespace, and waits there for udev on a semaphore that
+# udev can't see.
+SystemCallFilter=~shmget shmat shmctl semget semop semtimedop semctl msgget msgsnd msgrcv msgctl mq_open
