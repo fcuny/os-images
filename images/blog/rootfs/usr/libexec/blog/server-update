@@ -1,0 +1,72 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Download the newest image of the website's server, and restart the server
+# from it. A server that doesn't answer is replaced by the previous one, and
+# its image isn't tried again. Run by server-update.service.
+#
+# current.raw and previous.raw are hard links: systemd-sysupdate deletes old
+# images by name, and must not take these away.
+set -eu
+dir=/var/lib/blog/server
+check=/run/blog-server-update/check
+cd "$dir"
+
+link() { # IMAGE NAME: point NAME to IMAGE, in one step
+    [ ! "$1" -ef "$2" ] || return 0   # mv refuses two links to the same file
+    ln -f "$1" "$2.new" && mv -fT "$2.new" "$2"
+}
+answers() {
+    curl -fsS -o /dev/null --max-time 5 --unix-socket /run/blog-server.sock http://localhost/
+}
+restart() {
+    # A server that can't start takes its socket down with it.
+    systemctl reset-failed blog-server.socket blog-server.service 2>/dev/null || true
+    # The socket stays open during the restart: requests wait in it.
+    systemctl start blog-server.socket && systemctl restart blog-server.service || true
+}
+# The signature covers the version inside the image, but not the file's name:
+# without this, an old image could come back under a newer name.
+genuine() { # IMAGE VERSION
+    # Only mounting checks the signature: systemd-dissect --validate doesn't.
+    systemd-dissect --image-policy=root=signed --read-only --mkdir --mount "$1" "$check" || return 1
+    inside=$(sed -n 's/^IMAGE_ID=//p; s/^IMAGE_VERSION=//p' "$check/usr/lib/os-release" | xargs) || true
+    systemd-dissect --umount --rmdir "$check"
+    [ "$inside" = "blog-server $2" ]
+}
+
+status=0
+/usr/lib/systemd/systemd-sysupdate --component=server update || status=$?
+
+# sysupdate names them server_VERSION.raw.
+newest=$(find . -maxdepth 1 -name 'server_*.raw' -printf '%f\n' | sort -V | tail -1)
+if [ -n "$newest" ] && ! [ "$newest" -ef current.raw ] && [ "$newest" != "$(cat rejected 2>/dev/null)" ]; then
+    version=${newest#server_} version=${version%.raw}
+    if genuine "$newest" "$version"; then
+        [ ! -e current.raw ] || link current.raw previous.raw
+        link "$newest" current.raw
+        echo "Starting $newest."
+        restart
+    else
+        echo "Refusing $newest: its signature or its version doesn't check out." >&2
+        rm -f "$newest"
+    fi
+fi
+
+# This also brings back a server that stopped answering since the last check.
+[ -e current.raw ] || exit "$status"
+answers || { restart; answers; } || {
+    for image in server_*.raw; do
+        [ ! "$image" -ef current.raw ] || echo "$image" > rejected
+    done
+    if [ -e previous.raw ] && ! [ previous.raw -ef current.raw ]; then
+        echo "The server doesn't answer: going back to the previous one." >&2
+        link previous.raw current.raw
+        restart
+        answers
+    else
+        echo "The server doesn't answer, and there is no previous one: Caddy serves the static site." >&2
+        rm -f current.raw
+        systemctl stop blog-server.socket blog-server.service
+    fi
+}
+exit "$status"
