@@ -1,0 +1,15 @@
+# Caddy's way to the website's server. systemd holds the socket, so requests
+# wait in it while the server restarts. Without an image there is no socket,
+# and Caddy serves the static site.
+# Not in /run/blog: systemd removes that directory when site-update.service ends.
+[Unit]
+Description=Socket of the website's server
+ConditionPathExists=/var/lib/blog/server/current.raw
+
+[Socket]
+ListenStream=/run/blog-server.sock
+SocketUser=caddy
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
