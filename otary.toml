@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The images of this repository, and the tests that use them, for otary.
+# otary finds what each build copies in its Containerfile, so this doesn't list it.
+
+[image.bootc]
+context = "images/base"
+target = "builder"
+
+[image.base]
+context = "images/base"
+args = { BOOTC_FROM = "image.bootc", VARIANT = "no-initramfs" }
+release_args = ["REGISTRY", "IMAGE_VERSION"]
+
+[image.base-bootable]
+context = "images/base"
+args = { BOOTC_FROM = "image.bootc" }
+release_args = ["REGISTRY", "IMAGE_VERSION"]
+
+[image.demo-unsealed]
+context = "examples/sealed-demo"
+args = { BASE = "image.base" }
+
+[image.demo]
+context = "sealing"
+args = { BASE = "image.demo-unsealed" }
+contexts = { keys = ["examples/sealed-demo/secureboot.crt", "examples/sealed-demo/pcr-signing.pem"] }
+
+[image.blog-unsealed]
+context = "images/blog"
+args = { BASE = "image.base" }
+release_args = ["IMAGE_VERSION"]
+
+[image.blog]
+context = "sealing"
+args = { BASE = "image.blog-unsealed" }
+contexts = { keys = ["images/blog/secureboot.crt", "images/blog/pcr-signing.pem"] }
+
+[test.demo]
+images = ["demo", "base-bootable"]
+files = ["scripts/bootc/test-sealed", "scripts/bootc/install-disk", "scripts/bootc/seal", ".github/workflows/bootc-test.yml"]
+
+[test.blog]
+images = ["blog", "base-bootable"]
+files = ["scripts/bootc/test-sealed", "scripts/bootc/install-disk", "scripts/bootc/seal", ".github/workflows/bootc-test.yml", "scripts/blog"]
