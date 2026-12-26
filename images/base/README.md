@@ -2,7 +2,7 @@
 
 The image is Debian testing (forky) for arm64 and amd64, built as a container image with podman, and installed and updated with bootc on its composefs backend.
 
-- Debian doesn't publish a bootc base image, so the `Containerfile` builds one from `debian:forky-slim`. Debian doesn't package bootc either: the first stage builds it from its git tag, with Debian's Rust. The versions of both are [pins](../../README.md#dependencies).
+- Debian doesn't publish a bootc base image, so the `Containerfile` builds one from `debian:forky-slim`. Debian doesn't package bootc either: the first stages build it from its git tag, with the compiler of the official Rust image. The versions of all three are [pins](../../README.md#dependencies).
 - The image has no docs, man pages or translations, only each package's copyright file: the slim image comes without them, and its dpkg settings skip them in every package installed later. apt doesn't install recommended packages (`90-no-recommends`), and dpkg leaves out podman's 36 MB test helper (`90-no-podman-testing`). Images built `FROM` this one inherit all three.
 - An empty `/usr/lib/composefs/setup-root-conf.toml` marks the image for the composefs backend, and dracut adds bootc's module to the initramfs. The kernel and the initramfs live in `/usr/lib/modules/<version>/`, where bootc looks for them.
 - `otary.toml` has two images of it. `base-bootable` is the one to install. `base` has no initramfs (`VARIANT=no-initramfs`) and doesn't boot by itself. It's only for [sealing](../../sealing/README.md), which builds its own initramfs: a sealed host would download the base's for nothing.

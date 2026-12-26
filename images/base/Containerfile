@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # A Debian forky bootc image, built from scratch, for the composefs backend.
 # It builds for arm64 and amd64, on a machine of the same architecture.
-# Debian doesn't package bootc, so the first stage builds it from a pinned tag.
+# Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
 # The args without a default are the pins: otary.toml says which ones, and
 # pins/ has their values. Build it with `otary build`.
@@ -10,12 +10,16 @@
 # (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is installed here,
 # and in images built FROM this one. Copyright files stay.
 ARG DEBIAN
+# Only the compiler comes from this one.
+ARG RUST
 # Where the compiled bootc comes from: the stage below, or the image that otary
 # made of it (image.bootc in otary.toml).
 ARG BOOTC_FROM=builder
 # Which image to build: `bootable`, or `no-initramfs`, the same without its
 # initramfs. Sealing builds its own, and hosts would download both.
 ARG VARIANT=bootable
+
+FROM ${RUST} AS rust
 
 FROM ${DEBIAN} AS compile
 # The build has no terminal: debconf uses its noninteractive frontend instead
@@ -25,8 +29,11 @@ ARG BOOTC_VERSION
 ARG BOOTC_COMMIT
 RUN apt-get update -q && \
     apt-get install -y -q --no-install-recommends \
-        ca-certificates git build-essential pkgconf cargo rustc \
+        ca-certificates git build-essential pkgconf \
         libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
+COPY --from=rust /usr/local/cargo/ /usr/local/cargo/
+COPY --from=rust /usr/local/rustup/ /usr/local/rustup/
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 # The tag can move, the commit can't.
 RUN git clone -q --depth 1 --branch "$BOOTC_VERSION" https://github.com/bootc-dev/bootc /src && \
     test "$(git -C /src rev-parse HEAD)" = "$BOOTC_COMMIT"

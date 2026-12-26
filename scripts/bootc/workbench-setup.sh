@@ -40,6 +40,7 @@ start=$(date +%s)
 # without them, the image's own files can be removed.
 podman build --no-hostname --no-hosts --network=host \
     --build-arg DEBIAN="$(jq -er '"\(.image)@\(.digest)"' /pins/debian.json)" \
+    --build-arg RUST="$(jq -er '"\(.image)@\(.digest)"' /pins/rust.json)" \
     --build-arg BOOTC_VERSION="$(jq -er .tag /pins/bootc.json)" \
     --build-arg BOOTC_COMMIT="$(jq -er .commit /pins/bootc.json)" \
     --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" \

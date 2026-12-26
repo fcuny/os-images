@@ -34,7 +34,7 @@ otary build base-bootable    # build an image, and the ones below it
 
 Not pinned yet:
 
-- **Debian's packages.** A build gets the ones of the day. bootc's Rust compiler is one of them.
+- **Debian's packages.** A build gets the ones of the day.
 - **The workbench.** Its Fedora image and packages are the current ones.
 - **otary itself** is pinned to a commit in `.github/actions/otary`, but nothing updates it.
 

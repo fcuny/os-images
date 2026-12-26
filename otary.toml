@@ -6,7 +6,7 @@
 [image.bootc]
 context = "images/base"
 target = "builder"
-args = { DEBIAN = "pin.debian.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit" }
+args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit" }
 
 [image.base]
 context = "images/base"
