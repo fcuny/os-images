@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Seal an image on a published bootc image (sealing/) and publish it to ghcr.io as vVERSION and :latest:
+# Build an image on the bootc image of the same commit, seal it (sealing/) and publish it to ghcr.io as
+# vVERSION and :latest:
 # - sealed-demo: examples/sealed-demo, as debian-bootc-sealed, for arm64 and amd64
 # - blog: images/blog, as blog, for amd64 only, since the blog runs on an x86 machine. It's also pushed to
 #   Artifact Registry in the blog's Google Cloud project, which the blog's VM tracks: the VM has only IPv6,
@@ -27,9 +28,6 @@ on:
       version:
         description: Version of the sealed image, a whole number.
         required: true
-      base:
-        description: Version of the bootc image to seal, a whole number. The demo defaults to its own version. The blog needs one.
-        required: false
 
 permissions:
   contents: read
@@ -37,10 +35,10 @@ permissions:
 
 env:
   VERSION: ${{ inputs.version }}
-  BASE_VERSION: ${{ inputs.base || (inputs.image == 'sealed-demo' && inputs.version || '') }}
-  BASE: ghcr.io/${{ github.repository }}/debian-bootc
   IMAGE: ghcr.io/${{ github.repository }}/${{ inputs.image == 'blog' && 'blog' || 'debian-bootc-sealed' }}
   DIR: ${{ inputs.image == 'blog' && 'images/blog' || 'examples/sealed-demo' }}
+  # What otary builds, before it's sealed.
+  UNSEALED: ${{ inputs.image == 'blog' && 'blog-unsealed' || 'demo-unsealed' }}
   # Where hosts installed from the disk get their updates.
   TARGET: ${{ inputs.image == 'blog' && 'us-west1-docker.pkg.dev/fcuny-blog/os/blog' || format('ghcr.io/{0}/debian-bootc-sealed', github.repository) }}
 
@@ -52,15 +50,10 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       arches: ${{ steps.plan.outputs.arches }}
     steps:
-      - name: Check the versions and pick the architectures
+      - name: Check the version and pick the architectures
         id: plan
         run: |
-          for v in "$VERSION" "$BASE_VERSION"; do
-              case $v in ''|*[!0-9]*) echo "versions must be whole numbers, and the blog needs a base: '$v'" >&2; exit 1;; esac
-          done
-          # Older versions of the bootc image only come with their initramfs.
-          skopeo inspect --raw "docker://$BASE:v$BASE_VERSION-no-initramfs" >/dev/null ||
-              { echo "no debian-bootc:v$BASE_VERSION-no-initramfs: publish a new version of the bootc image" >&2; exit 1; }
+          case $VERSION in ''|*[!0-9]*) echo "version must be a whole number: $VERSION" >&2; exit 1;; esac
           arm='{"arch":"arm64","runner":"ubuntu-26.04-arm"}' amd='{"arch":"amd64","runner":"ubuntu-26.04"}'
           if [ "${{ inputs.image }}" = blog ]; then
               echo "matrix=[$amd]" >> "$GITHUB_OUTPUT"; echo "arches=amd64" >> "$GITHUB_OUTPUT"
@@ -94,9 +87,15 @@ jobs:
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
+      - uses: ./.github/actions/otary
+
+      # Before the keys are on this machine: this runs code that it downloads.
+      - name: Build
+        run: otary build "$UNSEALED" --release-arg IMAGE_VERSION="$VERSION" --tag "localhost/$UNSEALED:v$VERSION"
+
       # The keys go to the build as secrets, which no image layer keeps,
       # through files only this user can read, removed when the step ends.
-      - name: Build
+      - name: Seal
         env:
           SECUREBOOT_KEY: ${{ secrets.SECUREBOOT_KEY }}
           PCR_SIGNING_KEY: ${{ secrets.PCR_SIGNING_KEY }}
@@ -105,8 +104,7 @@ jobs:
           trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
           printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
-          scripts/bootc/seal "$DIR" "$BASE:v$BASE_VERSION-no-initramfs" "$IMAGE:v$VERSION-${{ matrix.arch }}" \
-              "$key" "$pcr_key" --build-arg IMAGE_VERSION="$VERSION"
+          scripts/bootc/seal "localhost/$UNSEALED:v$VERSION" "$DIR" "$IMAGE:v$VERSION-${{ matrix.arch }}" "$key" "$pcr_key"
 
       - name: Push
         env:

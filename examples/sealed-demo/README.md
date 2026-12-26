@@ -1,13 +1,13 @@
 # The sealed image
 
-The demo builds on a published [bootc image](../../images/base/README.md), and [`sealing/`](../../sealing/README.md) seals it: on GCE, the firmware trusts only `examples/sealed-demo/secureboot.crt`, so the machine boots this image and nothing else. Only the TPM can open `/var`.
+The demo builds on the [bootc image](../../images/base/README.md), and [`sealing/`](../../sealing/README.md) seals it: on GCE, the firmware trusts only `examples/sealed-demo/secureboot.crt`, so the machine boots this image and nothing else. Only the TPM can open `/var`.
 
 The demo adds two things of its own:
 
 - `/etc` is transient (`setup-root-conf.toml`): every boot starts it from the image's copy, under a tmpfs overlay.
 - sshd accepts certificates from the demo's SSH CA (`TrustedUserCAKeys`), since root's `authorized_keys` would be on `/var`. Its host key is on `/var`, so the machine can prove who it is only when the TPM unlocks it.
 
-The **bootc sealed image** workflow seals a version of the bootc image and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs the boot test first. The build runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval. `base` picks the bootc image to seal, when it isn't the same version.
+The **bootc sealed image** workflow builds the demo and the bootc image below it from the same commit, seals it, and publishes it to `ghcr.io/fcuny/os-images/debian-bootc-sealed`. It runs the boot test first. The build runs in the `secureboot` environment, which holds the two keys (`SECUREBOOT_KEY`, `PCR_SIGNING_KEY`) and waits for a reviewer's approval.
 
 The tests are described with [the bootc image](../../images/base/README.md#tests).
 
@@ -52,10 +52,9 @@ gh secret set SECUREBOOT_KEY --env secureboot < .state/secureboot/sealed.key
 gh secret set PCR_SIGNING_KEY --env secureboot < .state/secureboot/pcr.key
 ```
 
-**3. Build, install and boot.** A fork has no bootc image yet, so build one first. Approve the sealed run in the Actions tab when it asks.
+**3. Build, install and boot.** Approve the run in the Actions tab when it asks.
 
 ```sh
-gh workflow run bootc-image.yml -f version=1
 gh workflow run bootc-sealed-image.yml -f version=1
 SEALED=1 scripts/bootc/gce-image 1   # the image bootc-sealed-1, with your certificate as PK, KEK and db
 SEALED=1 scripts/bootc/gce-vm 1      # a c4a-standard-1 named bootc-sealed, with Secure Boot on, on a 20G disk

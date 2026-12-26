@@ -9,5 +9,5 @@ ensure_key
 mkdir -p "$STATE/out"
 cd "$ROOT"
 "${C2VM:-c2vm}" boot ${KERNEL:+-kernel "$KERNEL"} -cpus "${CPUS:-6}" -memory "${MEMORY:-8192}" -scratch 80G \
-    -v ./images/base:/src:ro -v ./.state/keys:/keys:ro -v ./.state/out:/out \
+    -v ./images/base:/src:ro -v ./pins:/pins:ro -v ./.state/keys:/keys:ro -v ./.state/out:/out \
     -i fedora -- bash < scripts/bootc/workbench-setup.sh 2>&1 | tee "$STATE/workbench.log"

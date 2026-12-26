@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Install otary (https://github.com/fcuny/otary) in /usr/local/bin, where sudo finds it too.
+# It has no releases yet, so this builds a commit. Renovate doesn't update it.
+name: otary
+description: Build otary from a pinned commit
+runs:
+  using: composite
+  steps:
+    # Outside of the workspace: otary would see its own files as new ones of this repository.
+    - name: Get otary
+      shell: bash
+      env:
+        COMMIT: 3014570f2e6e0ca26417d99b792fb7ebfa347899
+      run: |
+        git init -q "$RUNNER_TEMP/otary" && cd "$RUNNER_TEMP/otary"
+        git fetch -q --depth 1 https://github.com/fcuny/otary "$COMMIT"
+        git checkout -q FETCH_HEAD
+
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: ${{ runner.temp }}/otary/go.mod
+        cache: false
+
+    - name: Build otary
+      shell: bash
+      run: |
+        go build -C "$RUNNER_TEMP/otary" -o "$RUNNER_TEMP/otary-bin" .
+        sudo install "$RUNNER_TEMP/otary-bin" /usr/local/bin/otary

@@ -36,10 +36,10 @@ Known limits:
 
 ## Publishing
 
-The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. `base` is required: it names the bootc image version to build on, which needs a `no-initramfs` image (version 7 or later).
+The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. The workflow builds the bootc image from the same commit.
 
 ```sh
-gh workflow run bootc-sealed-image.yml -f image=blog -f version=4 -f base=7
+gh workflow run bootc-sealed-image.yml -f image=blog -f version=4
 ```
 
 ## OS updates
@@ -65,17 +65,17 @@ To recover from a bad update, delete the VM and run `gce-vm` again with a good v
 
 ## Updating Caddy
 
-The `Containerfile` pins Caddy's version and the checksum of its package, so nothing updates it by itself. Before changing them, check that Caddy's release workflow signed the package:
+`pins/caddy.json` has Caddy's version and the checksum of its package. The checksum only proves that every build gets the same package. Before you merge an update, check that Caddy's release workflow signed it:
 
 ```sh
-version=2.11.9
+version=$(jq -r '.files.amd64.tag | ltrimstr("v")' pins/caddy.json)
 deb=caddy_${version}_linux_amd64.deb
 curl -fsSL --remote-name-all "https://github.com/caddyserver/caddy/releases/download/v$version/$deb"{,.sig,.pem}
 base64 -d < "$deb.pem" > caddy.pem
 cosign verify-blob --certificate caddy.pem --signature "$deb.sig" \
     --certificate-identity "https://github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/v$version" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com "$deb"
-shasum -a 256 "$deb"
+echo "$(jq -r .files.amd64.sha256 pins/caddy.json)  $deb" | shasum -a 256 -c
 ```
 
 ## Tests

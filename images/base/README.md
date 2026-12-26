@@ -1,11 +1,11 @@
 # The bootc image
 
-The image is Debian testing (forky) for arm64 and amd64, built as a container image with podman, and installed and updated with bootc v1.17.5 on its composefs backend.
+The image is Debian testing (forky) for arm64 and amd64, built as a container image with podman, and installed and updated with bootc on its composefs backend.
 
-- Debian doesn't publish a bootc base image, so the `Containerfile` builds one from `debian:forky-slim`. Debian doesn't package bootc either: the first stage builds it from its git tag.
+- Debian doesn't publish a bootc base image, so the `Containerfile` builds one from `debian:forky-slim`. Debian doesn't package bootc either: the first stages build it from its git tag, with the compiler of the official Rust image. The versions of all three are [pins](../../README.md#dependencies).
 - The image has no docs, man pages or translations, only each package's copyright file: the slim image comes without them, and its dpkg settings skip them in every package installed later. apt doesn't install recommended packages (`90-no-recommends`), and dpkg leaves out podman's 36 MB test helper (`90-no-podman-testing`). Images built `FROM` this one inherit all three.
 - An empty `/usr/lib/composefs/setup-root-conf.toml` marks the image for the composefs backend, and dracut adds bootc's module to the initramfs. The kernel and the initramfs live in `/usr/lib/modules/<version>/`, where bootc looks for them.
-- Each version is also published without its initramfs, as `:vN-no-initramfs` (`--build-arg VARIANT=no-initramfs`). It's only for [sealing](../../sealing/README.md), which builds its own initramfs: a sealed host would download the base's for nothing. It doesn't boot by itself.
+- `otary.toml` has two images of it. `base-bootable` is the one to install. `base` has no initramfs (`VARIANT=no-initramfs`) and doesn't boot by itself. It's only for [sealing](../../sealing/README.md), which builds its own initramfs: a sealed host would download the base's for nothing.
 - `bootc install to-disk` makes a GPT disk with an ESP and an ext4 root with fs-verity. The root holds the composefs object store, and a writable `/etc` and `/var` for each deployment. The boot entry has no `root=`: the initramfs finds the root by its partition type.
 - `/` is a read-only composefs mount, checked by fs-verity. `/root`, `/home`, `/srv`, `/mnt` and `/opt` are links into `/var`, since the image can't be written.
 - An update pulls the changed layers from a registry, and stages a new deployment, which bootc writes to the ESP at shutdown. `/etc` is merged: local changes carry over to the new version.
@@ -58,7 +58,7 @@ scripts/vm-ssh systemctl reboot
 
 ## On Google Cloud
 
-The **bootc image** workflow builds a version on GitHub's arm64 and amd64 runners and publishes it to `ghcr.io/fcuny/os-images/debian-bootc` as `:vN` and `:latest`, and as `:vN-no-initramfs` for sealing. All of them cover the two architectures, and a host pulls its own. Run it from the Actions tab, or:
+The **bootc image** workflow builds a version on GitHub's arm64 and amd64 runners and publishes it to `ghcr.io/fcuny/os-images/debian-bootc` as `:vN` and `:latest`. Both cover the two architectures, and a host pulls its own. Run it from the Actions tab, or:
 
 ```sh
 gh workflow run bootc-image.yml -f version=1
@@ -76,7 +76,7 @@ The host tracks `ghcr.io`'s `:latest`. GCE has no SMBIOS credentials, and the im
 
 ## Tests
 
-The **bootc test** workflow runs on pull requests (`scripts/bootc/test-sealed`). It builds this image, then [seals](../../sealing/README.md) and installs the [demo](../../examples/sealed-demo/README.md) and the [blog image](../blog/README.md) built on it, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install. The compiled bootc is cached between runs, until its build steps or the Debian image change. The workflows that publish images always compile it.
+The **bootc test** workflow runs on pull requests and on `main` (`scripts/bootc/test-sealed`), for the images that a change affects: `otary plan` decides. It builds this image, then [seals](../../sealing/README.md) and installs the [demo](../../examples/sealed-demo/README.md) and the [blog image](../blog/README.md) built on it, with throwaway keys. On amd64 it then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so arm64 stops after the install. The compiled bootc is cached between runs, until its build steps or its pins change. The workflows that publish images always compile it.
 
 ## Not done yet
 
