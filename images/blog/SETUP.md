@@ -171,10 +171,9 @@ Commit the three public halves to `images/blog`. Never make a new certificate fo
 
 ## 6. The first run
 
-1. Publish a bootc base image: `gh workflow run bootc-image.yml -f version=N`.
-2. Publish the blog on it: `gh workflow run bootc-sealed-image.yml -f image=blog -f version=M -f base=N`, and approve the build in `blog-secureboot`. It pushes to ghcr.io and Artifact Registry, and keeps the installed disk as the `blog-M-amd64` artifact for 7 days.
-3. Push to fcuny.net's `main`: its deploy workflow uploads the first website image.
-4. Make the VM, as in [Run it on GCE](README.md#run-it-on-gce): `BLOG=1 scripts/bootc/gce-image M`, then `BLOG=1 scripts/bootc/gce-vm M`.
+1. Publish the blog: `gh workflow run bootc-sealed-image.yml -f image=blog -f version=M`, and approve the build in `blog-secureboot`. It pushes to ghcr.io and Artifact Registry, and keeps the installed disk as the `blog-M-amd64` artifact for 7 days.
+2. Push to fcuny.net's `main`: its deploy workflow uploads the first website image.
+3. Make the VM, as in [Run it on GCE](README.md#run-it-on-gce): `BLOG=1 scripts/bootc/gce-image M`, then `BLOG=1 scripts/bootc/gce-vm M`.
 
 ## Checking it
 

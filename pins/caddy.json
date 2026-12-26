@@ -1,0 +1,10 @@
+{
+  "type": "release",
+  "repo": "caddyserver/caddy",
+  "files": {
+    "amd64": {
+      "tag": "v2.11.9",
+      "sha256": "bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb"
+    }
+  }
+}

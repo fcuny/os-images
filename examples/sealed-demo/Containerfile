@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# The demo image before it's sealed: a published debian-bootc image, with an
-# /etc that starts afresh on every boot, and an sshd that works with it.
+# The demo image before it's sealed: the Debian bootc image, with an /etc that
+# starts afresh on every boot, and an sshd that works with it.
 # sealing/Containerfile seals it, with the keys whose public halves are here
 # (scripts/bootc/seal).
 
-ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
+# otary.toml says which image this is.
+ARG BASE
 FROM ${BASE}
 COPY rootfs/ /
+
+# Over the base image's version.
+ARG IMAGE_VERSION=1
+RUN echo "$IMAGE_VERSION" > /usr/lib/demo-version
+LABEL org.opencontainers.image.version=$IMAGE_VERSION

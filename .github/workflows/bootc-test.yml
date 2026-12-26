@@ -2,70 +2,94 @@
 # Build, seal and install the demo and the blog image, with throwaway keys, and
 # boot them with Secure Boot and a TPM on amd64 (scripts/bootc/test-sealed).
 #
+# otary.toml says what each test uses, and otary says which ones a change
+# affects. Only those run on a pull request and on main.
+#
 # The compiled bootc is cached. A pull request can read main's cache, but not
 # another pull request's, so this also runs on main. The workflows that publish
 # images don't use the cache: they compile bootc themselves.
 #
-# bootc-sealed-image.yml runs it too, before it builds anything with the real keys.
+# bootc-sealed-image.yml runs it too, before it builds anything with the real
+# keys. Every test runs then, and when you start it by hand.
 name: bootc test
 
 on:
   pull_request:
-    paths:
-      - images/base/**
-      - images/blog/**
-      - examples/sealed-demo/**
-      - sealing/**
-      - '!**/README.md'
-      - scripts/bootc/install-disk
-      - scripts/bootc/seal
-      - scripts/bootc/test-sealed
-      - scripts/blog/**
-      - .github/workflows/bootc-test.yml
   push:
     branches: [main]
-    paths:
-      - images/base/**
-      - images/blog/**
-      - examples/sealed-demo/**
-      - sealing/**
-      - '!**/README.md'
-      - scripts/bootc/install-disk
-      - scripts/bootc/seal
-      - scripts/bootc/test-sealed
-      - scripts/blog/**
-      - .github/workflows/bootc-test.yml
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
 
-# A new push replaces the test of the one before. A publishing run, which calls
-# this workflow (github.workflow is then its name), tests on its own.
+# A new push to a pull request replaces the test of the one before. On main,
+# each push only tests what it changed, so every run has to finish.
 concurrency:
-  group: ${{ github.workflow == 'bootc test' && format('bootc-test-{0}', github.ref) || format('bootc-test-{0}', github.run_id) }}
+  group: bootc-test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash # with pipefail
+
 jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      # A pull request's commit is its merge with main, so its first parent is main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: ./.github/actions/otary
+
+      - name: Pick the tests
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          since=
+          case $EVENT in
+              pull_request) since=HEAD^1 ;;
+              # Without the commit before the push, every test runs.
+              push) git fetch -q --depth 1 origin "$BEFORE" && since=$BEFORE ;;
+          esac
+          if [ -n "$since" ]; then
+              otary plan --since "$since" | tee "$RUNNER_TEMP/plan"
+              { echo '```'; cat "$RUNNER_TEMP/plan"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              tests=$(awk '$1 ~ /^test\./ && $2 == "run" { print $1 }' "$RUNNER_TEMP/plan")
+          else
+              tests=$(printf 'test.demo\ntest.blog')
+          fi
+          matrix='[]'
+          add() { # IMAGE NAME ARCH RUNNER
+              matrix=$(jq -c --arg image "$1" --arg name "$2" --arg arch "$3" --arg runner "$4" \
+                  '. + [{$image, $name, $arch, $runner}]' <<< "$matrix")
+          }
+          for t in $tests; do
+              case $t in
+                  test.demo)
+                      add examples/sealed-demo sealed-demo arm64 ubuntu-26.04-arm
+                      add examples/sealed-demo sealed-demo amd64 ubuntu-26.04 ;;
+                  # The blog runs on an x86 machine.
+                  test.blog) add images/blog blog amd64 ubuntu-26.04 ;;
+                  *) echo "no job for $t" >&2; exit 1 ;;
+              esac
+          done
+          echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: examples/sealed-demo
-            name: sealed-demo
-            arch: arm64
-            runner: ubuntu-26.04-arm
-          - image: examples/sealed-demo
-            name: sealed-demo
-            arch: amd64
-            runner: ubuntu-26.04
-          # The blog runs on an x86 machine.
-          - image: images/blog
-            name: blog
-            arch: amd64
-            runner: ubuntu-26.04
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.name }} (${{ matrix.arch }})
     timeout-minutes: 40
@@ -80,24 +104,41 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
 
-      # A new key, so a new build, when the Containerfile changes up to the end of
-      # the compile stage, or when Debian publishes a new forky image.
+      - uses: ./.github/actions/otary
+
+      # The hash covers everything that otary knows of the build, but not the
+      # architecture. The name of the image has the hash too, so otary finds it.
       - name: Work out the cache key
         id: key
         run: |
-          steps=$(sed '/^FROM scratch AS builder$/q' images/base/Containerfile | sha256sum | cut -c1-16)
-          base=$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/debian:forky | cut -d: -f2 | cut -c1-16)
-          echo "key=bootc-${{ matrix.arch }}-$steps-$base" >> "$GITHUB_OUTPUT"
+          hash=$(otary plan --since HEAD | awk '$1 == "image.bootc" { print $3 }')
+          [ -n "$hash" ] || { echo "no hash for image.bootc" >&2; exit 1; }
+          echo "image=localhost/otary/bootc:$hash" >> "$GITHUB_OUTPUT"
+          echo "key=otary-bootc-${{ matrix.arch }}-$hash" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
-          path: ${{ runner.temp }}/bootc-cache
+          path: ${{ runner.temp }}/bootc.tar
           key: ${{ steps.key.outputs.key }}
 
-      - name: Test
+      - name: Get bootc
+        env:
+          TAR: ${{ runner.temp }}/bootc.tar
+          IMAGE: ${{ steps.key.outputs.image }}
+          CACHED: ${{ steps.cache.outputs.cache-hit }}
         run: |
-          mkdir -p "$RUNNER_TEMP/bootc-cache"
-          sudo BOOTC_CACHE="$RUNNER_TEMP/bootc-cache/bootc.tar" scripts/bootc/test-sealed ${{ matrix.image }} "$RUNNER_TEMP/out"
+          if [ "$CACHED" = true ]; then
+              sudo podman load -q -i "$TAR"
+              sudo podman image exists "$IMAGE" # otherwise, otary would compile it without a word
+          else
+              sudo otary build bootc
+              sudo podman save -q --format oci-archive -o "$TAR" "$IMAGE"
+              sudo chmod a+r "$TAR"
+          fi
+
+      - name: Test
+        run: sudo scripts/bootc/test-sealed ${{ matrix.image }} "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE

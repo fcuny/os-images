@@ -1,24 +1,26 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # The images of this repository, and the tests that use them, for otary.
 # otary finds what each build copies in its Containerfile, so this doesn't list it.
+# scripts/bootc/seal builds image.demo and image.blog, because they need the keys. otary only plans them.
 
 [image.bootc]
 context = "images/base"
 target = "builder"
+args = { DEBIAN = "pin.debian.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit" }
 
 [image.base]
 context = "images/base"
-args = { BOOTC_FROM = "image.bootc", VARIANT = "no-initramfs" }
-release_args = ["REGISTRY", "IMAGE_VERSION"]
+args = { DEBIAN = "pin.debian.ref", BOOTC_FROM = "image.bootc", VARIANT = "no-initramfs" }
 
 [image.base-bootable]
 context = "images/base"
-args = { BOOTC_FROM = "image.bootc" }
-release_args = ["REGISTRY", "IMAGE_VERSION"]
+args = { DEBIAN = "pin.debian.ref", BOOTC_FROM = "image.bootc" }
+release_args = ["IMAGE_VERSION"]
 
 [image.demo-unsealed]
 context = "examples/sealed-demo"
 args = { BASE = "image.base" }
+release_args = ["IMAGE_VERSION"]
 
 [image.demo]
 context = "sealing"
@@ -27,7 +29,7 @@ contexts = { keys = ["examples/sealed-demo/secureboot.crt", "examples/sealed-dem
 
 [image.blog-unsealed]
 context = "images/blog"
-args = { BASE = "image.base" }
+args = { BASE = "image.base", CADDY_VERSION = "pin.caddy.version", CADDY_SHA256 = "pin.caddy.sha256.amd64" }
 release_args = ["IMAGE_VERSION"]
 
 [image.blog]
@@ -37,8 +39,28 @@ contexts = { keys = ["images/blog/secureboot.crt", "images/blog/pcr-signing.pem"
 
 [test.demo]
 images = ["demo", "base-bootable"]
-files = ["scripts/bootc/test-sealed", "scripts/bootc/install-disk", "scripts/bootc/seal", ".github/workflows/bootc-test.yml"]
+files = [
+    ".github/actions/otary",
+    ".github/workflows/bootc-test.yml",
+    "pins/registry.json",
+    "scripts/bootc/install-disk",
+    "scripts/bootc/seal",
+    "scripts/bootc/test-sealed",
+]
 
 [test.blog]
 images = ["blog", "base-bootable"]
-files = ["scripts/bootc/test-sealed", "scripts/bootc/install-disk", "scripts/bootc/seal", ".github/workflows/bootc-test.yml", "scripts/blog"]
+files = [
+    ".github/actions/otary",
+    ".github/workflows/bootc-test.yml",
+    "pins/caddy.json",
+    "pins/debian.json",
+    "pins/registry.json",
+    "scripts/blog",
+    "scripts/bootc/install-disk",
+    "scripts/bootc/seal",
+    "scripts/bootc/test-sealed",
+]
+
+[pin]
+path = "pins"

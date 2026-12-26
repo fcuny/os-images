@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Build the bootc image at a version, for arm64 and amd64, and publish it to ghcr.io as
 # :vVERSION and :latest. Each names both images, and a host pulls the one for its architecture.
-# :vVERSION-no-initramfs is the same image without its initramfs, for bootc-sealed-image.yml.
 # Hosts installed from it track :latest. The package takes its visibility from
 # this public repository, so they pull it without credentials.
 name: bootc image
@@ -46,19 +45,10 @@ jobs:
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
-      # The Containerfile removes /etc/hostname, which podman bind-mounts into RUN
-      # steps unless told not to. No REGISTRY argument: ghcr.io needs no insecure entry.
+      - uses: ./.github/actions/otary
+
       - name: Build
-        working-directory: images/base
-        run: |
-          build() { # VARIANT TAG
-              podman build --no-hostname --no-hosts \
-                  --build-arg IMAGE_VERSION="$VERSION" --build-arg VARIANT="$1" \
-                  --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
-                  -t "$IMAGE:$2" .
-          }
-          build bootable "v$VERSION-${{ matrix.arch }}"
-          build no-initramfs "v$VERSION-no-initramfs-${{ matrix.arch }}"
+        run: otary build base-bootable --release-arg IMAGE_VERSION="$VERSION" --tag "$IMAGE:v$VERSION-${{ matrix.arch }}"
 
       - name: Push
         env:
@@ -66,9 +56,8 @@ jobs:
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           podman push "$IMAGE:v$VERSION-${{ matrix.arch }}"
-          podman push "$IMAGE:v$VERSION-no-initramfs-${{ matrix.arch }}"
 
-  # Runs once both images are published, so a version always has both.
+  # Runs once both architectures are published, so a version always has both.
   publish:
     needs: build
     runs-on: ubuntu-26.04
@@ -81,5 +70,3 @@ jobs:
           podman manifest create both "docker://$IMAGE:v$VERSION-arm64" "docker://$IMAGE:v$VERSION-amd64"
           podman manifest push --all both "docker://$IMAGE:v$VERSION"
           podman manifest push --all both "docker://$IMAGE:latest"
-          podman manifest create sealing "docker://$IMAGE:v$VERSION-no-initramfs-arm64" "docker://$IMAGE:v$VERSION-no-initramfs-amd64"
-          podman manifest push --all sealing "docker://$IMAGE:v$VERSION-no-initramfs"

@@ -3,13 +3,12 @@
 # Caddy, a read-only /etc and no sshd. sealing/Containerfile seals it
 # (scripts/bootc/seal).
 
-ARG BASE=ghcr.io/fcuny/os-images/debian-bootc:latest
+# otary.toml gives the args without a default: the base image, and the version
+# and checksum in pins/caddy.json.
+ARG BASE
 
 # Caddy's own package: Debian's is several security fixes behind. README.md
-# says how to change the version.
-ARG CADDY_VERSION=2.11.9
-ARG CADDY_SHA256=bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb
-
+# says what to check before an update.
 # The checksum is checked before the install below: ADD --checksum needs a newer
 # podman than Ubuntu 24.04's.
 FROM scratch AS caddy
@@ -51,6 +50,8 @@ COPY rootfs/ /
 COPY site-signing.crt /usr/lib/verity.d/site.crt
 
 # Last, so that a new version only changes the final layer.
+# demo-version is the base image's own.
 ARG IMAGE_VERSION=1
-RUN printf 'IMAGE_ID=blog\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >> /usr/lib/os-release
+RUN printf 'IMAGE_ID=blog\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >> /usr/lib/os-release && \
+    rm /usr/lib/demo-version
 LABEL org.opencontainers.image.version=$IMAGE_VERSION

@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # Runs inside the workbench VM, as its command (see scripts/bootc/workbench).
 set -euo pipefail
-dnf -y -q install podman skopeo openssh-server e2fsprogs systemd-udev >/dev/null 2>&1
+dnf -y -q install podman skopeo jq openssh-server e2fsprogs systemd-udev >/dev/null 2>&1
 # bootc install reads partitions through udev, and checks /run/udev against the host's.
 /usr/lib/systemd/systemd-udevd --daemon
 udevadm trigger && udevadm settle
@@ -25,7 +25,7 @@ events_logger = "file"
 CONF
 # A registry for the images: installs and updates pull from it. c2vm's kernel
 # has no nftables for podman's own network, so containers use the host's.
-podman run -d -q --name registry --network=host docker.io/library/registry:2 >/dev/null
+podman run -d -q --name registry --network=host "$(jq -er '"\(.image)@\(.digest)"' /pins/registry.json)" >/dev/null
 
 cat > /usr/local/bin/bootc-build-image <<'BUILD'
 #!/bin/bash
@@ -34,9 +34,14 @@ set -euo pipefail
 v=$1 reg=$2 img=$2/debian-bootc
 rm -rf /work/src && cp -a /src /work/src && cd /work/src
 start=$(date +%s)
+# This is podman and not otary, which has no --network and repeats every step for a new version. The pins
+# are the ones that otary.toml gives base-bootable and bootc.
 # podman bind-mounts its own /etc/hostname and /etc/hosts into RUN steps;
 # without them, the image's own files can be removed.
 podman build --no-hostname --no-hosts --network=host \
+    --build-arg DEBIAN="$(jq -er '"\(.image)@\(.digest)"' /pins/debian.json)" \
+    --build-arg BOOTC_VERSION="$(jq -er .tag /pins/bootc.json)" \
+    --build-arg BOOTC_COMMIT="$(jq -er .commit /pins/bootc.json)" \
     --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" \
     -t "$img:v$v" -t "$img:latest" . > "/out/bootc-build-v$v.log" 2>&1 ||
     { tail -30 "/out/bootc-build-v$v.log"; exit 1; }

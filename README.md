@@ -20,6 +20,24 @@ GitHub Actions publishes the bootc images, for both architectures:
 - `ghcr.io/fcuny/os-images/debian-bootc`
 - `ghcr.io/fcuny/os-images/debian-bootc-sealed`
 
+## Dependencies
+
+Each file in `pins/` names one dependency and its exact version: a commit, a digest or a checksum. [otary](https://github.com/fcuny/otary) gives those values to the builds, as `otary.toml` says, and builds only the images that changed. The Containerfiles have no versions of their own, so build them with `otary build`, on Linux:
+
+```sh
+otary pin list               # the pins, and what uses them
+otary plan --since main      # what your change means for the images and their tests
+otary build base-bootable    # build an image, and the ones below it
+```
+
+[Renovate](https://docs.renovatebot.com) can update the pins (`renovate.json`), once its GitHub app is installed on this repository. Each update is a pull request, which runs the tests that it affects.
+
+Not pinned yet:
+
+- **Debian's packages.** A build gets the ones of the day. bootc's Rust compiler is one of them.
+- **The workbench.** Its Fedora image and packages are the current ones.
+- **otary itself** is pinned to a commit in `.github/actions/otary`, but nothing updates it.
+
 ## License
 
 The scripts and the configuration are licensed under LGPL-2.1-or-later, the same license as the ParticleOS files they build on. See [LICENSE](LICENSE).
