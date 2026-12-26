@@ -52,16 +52,16 @@ A bad update isn't rolled back: the machine is recreated from a good image.
 
 [SETUP.md](SETUP.md) has the commands that created the project, network, buckets, registry, CI access and keys.
 
-The blog runs on an e2-micro in its own project, `fcuny-blog`, with only IPv6: a reserved external address, `blog`, in a subnet and network of the same name, whose one firewall rule lets in ports 80 and 443, and ICMPv6. Its name, `vm.fcuny.net`, has an AAAA record on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. ghcr.io has no IPv6 address, so the publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy. The site comes from `storage.googleapis.com`, which has IPv6.
+The blog runs on an e2-micro in its own project, `fcuny-blog`. It has two reserved external addresses, `blog-ipv4` and `blog-ipv6`, in the subnet `blog-dual` of the network `blog`, whose firewall rules let in ports 80 and 443, and ICMP. Its name, `vm.fcuny.net`, has an A and an AAAA record on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. The publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy: ghcr.io has no IPv6 address, and the VM once had nothing else.
 
 `BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
 
 ```sh
 BLOG=1 scripts/bootc/gce-image 2   # the image blog-2, with images/blog/secureboot.crt as PK, KEK and db
-BLOG=1 scripts/bootc/gce-vm 2      # the VM blog, with Secure Boot on; prints its IPv6 address
+BLOG=1 scripts/bootc/gce-vm 2      # the VM blog, with Secure Boot on; prints its addresses
 ```
 
-To recover from a bad update, delete the VM and run `gce-vm` again with a good version. It keeps the address. `/var` starts empty, sealed to a new vTPM, so Caddy serves the placeholder until `site-update` downloads the site, about a minute after boot.
+To recover from a bad update, delete the VM and run `gce-vm` again with a good version. It keeps its addresses. `/var` starts empty, sealed to a new vTPM, so Caddy serves the placeholder until `site-update` downloads the site, about a minute after boot.
 
 ## Updating Caddy
 

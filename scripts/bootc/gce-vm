@@ -6,9 +6,9 @@
 # on a 20G disk: its first boot makes the encrypted /var in the space past the image's 10G.
 # ARCH=amd64 starts bootc-sealed-amd64, an e2-micro, from image bootc-sealed-VERSION-amd64.
 # The e2-micro and its disk fit GCP's free tier, which has one per month in GCE_ZONE's region.
-# BLOG=1 starts blog, an e2-micro, from image blog-VERSION, in the blog's project. It has only IPv6: the
-# reserved external address named blog, in the subnet named blog, whose firewall lets in port 80 for the
-# network tag blog. Recreating the VM (delete, then this) keeps the address.
+# BLOG=1 starts blog, an e2-micro, from image blog-VERSION, in the blog's project. It has IPv4 and IPv6: the
+# reserved external addresses blog-ipv4 and blog-ipv6, in the subnet blog-dual, whose firewall lets in ports
+# 80 and 443 for the network tag blog. Recreating the VM (delete, then this) keeps both addresses.
 set -eu
 . "$(dirname "$0")/../lib.sh"
 . "$(dirname "$0")/../gce-env"
@@ -25,10 +25,13 @@ nic=nic-type=GVNIC format='value(networkInterfaces[0].accessConfigs[0].natIP)'
 set --
 if [ -n "${BLOG:-}" ]; then
     vm=blog image=blog-$v machine=e2-micro disk=pd-standard size=20GB shielded=--shielded-secure-boot
-    address=$(gcloud compute addresses describe blog --project "$GCE_PROJECT" --region "$GCE_REGION" \
+    ipv4=$(gcloud compute addresses describe blog-ipv4 --project "$GCE_PROJECT" --region "$GCE_REGION" \
         --format 'value(address)')
-    nic=$nic,subnet=blog,stack-type=IPV6_ONLY,ipv6-network-tier=PREMIUM,external-ipv6-address=$address,external-ipv6-prefix-length=96
-    format='value(networkInterfaces[0].ipv6AccessConfigs[0].externalIpv6)'
+    ipv6=$(gcloud compute addresses describe blog-ipv6 --project "$GCE_PROJECT" --region "$GCE_REGION" \
+        --format 'value(address)')
+    nic=$nic,subnet=blog-dual,stack-type=IPV4_IPV6,address=$ipv4
+    nic=$nic,ipv6-network-tier=PREMIUM,external-ipv6-address=$ipv6,external-ipv6-prefix-length=96
+    format='value(networkInterfaces[0].accessConfigs[0].natIP,networkInterfaces[0].ipv6AccessConfigs[0].externalIpv6)'
     set -- --tags blog
 fi
 gcloud compute instances create "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \

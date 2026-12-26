@@ -3,8 +3,8 @@
 # vVERSION and :latest:
 # - sealed-demo: examples/sealed-demo, as debian-bootc-sealed, for arm64 and amd64
 # - blog: images/blog, as blog, for amd64 only, since the blog runs on an x86 machine. It's also pushed to
-#   Artifact Registry in the blog's Google Cloud project, which the blog's VM tracks: the VM has only IPv6,
-#   and ghcr.io has no IPv6 address.
+#   Artifact Registry in the blog's Google Cloud project, which the blog's VM tracks: ghcr.io has no
+#   IPv6 address, and the VM once had only IPv6.
 # The amd64 image is also installed on a disk, for scripts/bootc/gce-image.
 #
 # The boot test runs first (bootc-test.yml), on this commit with throwaway keys. It checks the same build,

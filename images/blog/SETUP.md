@@ -9,8 +9,8 @@ The commands that created what the blog runs on, in the order they ran in Decemb
 | Website images | bucket `gs://fcuny-blog-site`, public |
 | Disk uploads for imports | bucket `gs://fcuny-blog-images`, private, deleted after 7 days |
 | OS images for the VM | Artifact Registry `us-west1-docker.pkg.dev/fcuny-blog/os/blog`, public |
-| Network | VPC `blog`, IPv6-only subnet `blog`, firewall rule `blog-allow-http` |
-| VM address | reserved IPv6 `/96` named `blog` |
+| Network | VPC `blog`, dual-stack subnet `blog-dual`, firewall rules `blog-allow-http` (IPv6) and `blog-allow-http-ipv4` |
+| VM addresses | reserved IPv4 `blog-ipv4` and IPv6 `/96` `blog-ipv6` |
 | CI access | workload identity pool `github`, providers `fcuny-net` and `os-images` |
 | Signing keys | site key (fcuny.net, `site-signing`); Secure Boot and PCR keys (os-images, `blog-secureboot`) |
 
@@ -41,23 +41,26 @@ gcloud compute firewall-rules delete default-allow-icmp default-allow-internal d
 gcloud compute networks delete default --project $PROJECT --quiet
 ```
 
-The blog's own network has only IPv6, and one firewall rule: ports 80 and 443, and ICMPv6 (protocol 58, which path MTU discovery needs). The rule was first made with port 80 only; `gcloud compute firewall-rules update blog-allow-http --project $PROJECT --allow tcp:80,tcp:443,58` added 443 when the site moved to HTTPS. The reserved address keeps the VM's address when it's recreated. Static IPv6 addresses were in Preview: if `addresses create` fails, `gcloud beta` has it.
+The blog's own network has IPv4 and IPv6. A firewall rule takes only one of them, so there are two, which let in the same: ports 80 and 443, and ICMP (protocol 58 for IPv6), which path MTU discovery needs. The reserved addresses keep the VM's addresses when it's recreated. Static IPv6 addresses were in Preview: if `addresses create` fails, `gcloud beta` has it.
 
 ```sh
 gcloud compute networks create blog --project $PROJECT --subnet-mode custom
-gcloud compute networks subnets create blog --project $PROJECT --network blog --region $REGION \
-    --stack-type IPV6_ONLY --ipv6-access-type EXTERNAL
+gcloud compute networks subnets create blog-dual --project $PROJECT --network blog --region $REGION \
+    --stack-type IPV4_IPV6 --range 10.0.0.0/24 --ipv6-access-type EXTERNAL
 gcloud compute firewall-rules create blog-allow-http --project $PROJECT --network blog --direction INGRESS \
     --allow tcp:80,tcp:443,58 --source-ranges ::/0 --target-tags blog
-gcloud compute addresses create blog --project $PROJECT --region $REGION --subnet blog \
+gcloud compute firewall-rules create blog-allow-http-ipv4 --project $PROJECT --network blog --direction INGRESS \
+    --allow tcp:80,tcp:443,icmp --source-ranges 0.0.0.0/0 --target-tags blog
+gcloud compute addresses create blog-ipv4 --project $PROJECT --region $REGION
+gcloud compute addresses create blog-ipv6 --project $PROJECT --region $REGION --subnet blog-dual \
     --ip-version IPV6 --endpoint-type VM
 ```
 
-Why IPv6 only: an external IPv4 address costs about $3.65 a month, while IPv6 is free. The VM reaches everything it needs over IPv6, except ghcr.io, hence the copy of the OS image in Artifact Registry. Readers without IPv6 can't reach the VM.
+The IPv4 address costs about $3.65 a month, and IPv6 is free. The VM started with only IPv6, in a subnet named `blog`, but readers without IPv6 couldn't reach it. Google Cloud can't add IPv4 to an IPv6-only subnet or VM, so the VM was recreated in a new subnet. The copy of the OS image in Artifact Registry is from that time: ghcr.io has no IPv6 address.
 
 ### The name
 
-`vm.fcuny.net` has an AAAA record in fcuny.net's DNS, on Cloudflare, for the reserved address (`gcloud compute addresses list --project $PROJECT`). It must stay DNS only, without Cloudflare's proxy: Let's Encrypt checks the machine itself, and TLS ends on the machine. It has no A record, since the machine has no IPv4 address.
+`vm.fcuny.net` has an A and an AAAA record in fcuny.net's DNS, on Cloudflare, for the reserved addresses (`gcloud compute addresses list --project $PROJECT`). Both must stay DNS only, without Cloudflare's proxy: Let's Encrypt checks the machine itself, and TLS ends on the machine. When the addresses change, update the records before the VM boots, or Let's Encrypt's first checks fail.
 
 ## 3. Storage
 
@@ -178,7 +181,7 @@ Commit the three public halves to `images/blog`. Never make a new certificate fo
 ## Checking it
 
 ```sh
-gcloud compute networks subnets describe blog --project $PROJECT --region $REGION --format='value(stackType,ipv6AccessType)'
+gcloud compute networks subnets describe blog-dual --project $PROJECT --region $REGION --format='value(stackType,ipv6AccessType)'
 gcloud compute addresses list --project $PROJECT --format='value(name,address,prefixLength,status)'
 gcloud iam workload-identity-pools providers list --project $PROJECT --location global \
     --workload-identity-pool github --format='value(name.basename(),attributeCondition)'
