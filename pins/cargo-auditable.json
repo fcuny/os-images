@@ -1,0 +1,14 @@
+{
+  "type": "release",
+  "repo": "rust-secure-code/cargo-auditable",
+  "files": {
+    "amd64": {
+      "tag": "v0.7.8",
+      "sha256": "b45933cd4e6ad7be0b70bf62de81efd7ff33c6d254bfba059137aa0a6a9b6783"
+    },
+    "arm64": {
+      "tag": "v0.7.8",
+      "sha256": "a5c316bafde3585b85c55c568dbb9153f144f7dbbaa6c663c2a9037e3df66fe9"
+    }
+  }
+}

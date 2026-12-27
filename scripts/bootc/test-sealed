@@ -152,6 +152,14 @@ build() { # VERSION
 }
 
 build 1
+step "Writing the SBOM of version 1"
+otary sbom -C "$root" "${unsealed%-unsealed}" --image "$image:v1" > "$out/sbom.spdx.json" 2> "$out/sbom.log" ||
+    { tail -40 "$out/sbom.log" >&2; fail "writing the SBOM"; }
+# A package of Debian, a crate in the compiled bootc, and bootc's pin.
+for package in systemd bootc-lib "bootc $(jq -er .tag "$root/pins/bootc.json")"; do
+    jq -e --arg package "$package" 'any(.packages[]; $package == (.name, "\(.name) \(.versionInfo)"))' \
+        "$out/sbom.spdx.json" > /dev/null || fail "the SBOM doesn't have $package"
+done
 step "Installing version 1"
 "$root/scripts/bootc/install-disk" "$image:v1" "$target" "$out/disk.raw" \
     > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }

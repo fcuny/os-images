@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Write the SBOM (software bill of materials) of each image that a workflow has just published, and sign it.
+# The workflows that publish images call this one.
+#
+# The SBOM has what Syft finds in the image, and the pins of this commit (otary sbom). GitHub keeps the signed
+# copy, for the image's digest. README.md says how to read it.
+#
+# Syft reads the image in a job that can't write or sign anything. The one that signs only runs GitHub's own
+# actions.
+name: bootc SBOM
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The image in otary.toml
+        type: string
+        required: true
+      image:
+        description: Where the images are, without a tag
+        type: string
+        required: true
+      digests:
+        description: 'The published images, in JSON: [{"arch": ..., "digest": ...}]'
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  write:
+    strategy:
+      matrix:
+        include: ${{ fromJSON(inputs.digests) }}
+    runs-on: ubuntu-26.04
+    name: write (${{ matrix.arch }})
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/otary
+
+      # Syft doesn't run the image, so this machine can have another architecture.
+      - name: Write the SBOM
+        env:
+          NAME: ${{ inputs.name }}
+          IMAGE: ${{ inputs.image }}@${{ matrix.digest }}
+        run: |
+          podman pull -q "$IMAGE"
+          otary sbom "$NAME" --image "$IMAGE" > "$RUNNER_TEMP/sbom.spdx.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ inputs.name }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sbom.spdx.json
+          retention-days: 7
+
+  sign:
+    needs: write
+    strategy:
+      matrix:
+        include: ${{ fromJSON(inputs.digests) }}
+    runs-on: ubuntu-26.04
+    name: sign (${{ matrix.arch }})
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-${{ inputs.name }}-${{ matrix.arch }}
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ inputs.image }}
+          subject-digest: ${{ matrix.digest }}
+          sbom-path: sbom.spdx.json

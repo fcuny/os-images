@@ -6,7 +6,7 @@
 [image.bootc]
 context = "images/base"
 target = "builder"
-args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit", SNAPSHOT = "pin.debian-packages.date" }
+args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit", AUDITABLE_VERSION = "pin.cargo-auditable.tag", AUDITABLE_SHA256_AMD64 = "pin.cargo-auditable.sha256.amd64", AUDITABLE_SHA256_ARM64 = "pin.cargo-auditable.sha256.arm64", SNAPSHOT = "pin.debian-packages.date" }
 contexts = { scripts = ["scripts/bootc/apt-install"] }
 
 [image.base]
@@ -46,7 +46,9 @@ images = ["demo", "base-bootable"]
 files = [
     ".github/actions/otary",
     ".github/workflows/bootc-test.yml",
+    "pins/bootc.json",
     "pins/registry.json",
+    "pins/syft.json",
     "scripts/bootc/install-disk",
     "scripts/bootc/seal",
     "scripts/bootc/test-sealed",
@@ -57,10 +59,12 @@ images = ["blog", "base-bootable"]
 files = [
     ".github/actions/otary",
     ".github/workflows/bootc-test.yml",
+    "pins/bootc.json",
     "pins/caddy.json",
     "pins/debian-packages.json",
     "pins/debian.json",
     "pins/registry.json",
+    "pins/syft.json",
     "scripts/blog",
     "scripts/bootc/apt-install",
     "scripts/bootc/install-disk",
@@ -70,3 +74,6 @@ files = [
 
 [pin]
 path = "pins"
+
+[sbom]
+syft = "pin.syft.ref"

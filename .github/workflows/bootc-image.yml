@@ -3,6 +3,7 @@
 # :vVERSION and :latest. Each names both images, and a host pulls the one for its architecture.
 # Hosts installed from it track :latest. The package takes its visibility from
 # this public repository, so they pull it without credentials.
+# Each image gets a signed SBOM (bootc-sbom.yml).
 name: bootc image
 
 on:
@@ -61,8 +62,11 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-26.04
+    outputs:
+      digests: ${{ steps.publish.outputs.digests }}
     steps:
       - name: Publish one name for both architectures
+        id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -70,3 +74,19 @@ jobs:
           podman manifest create both "docker://$IMAGE:v$VERSION-arm64" "docker://$IMAGE:v$VERSION-amd64"
           podman manifest push --all both "docker://$IMAGE:v$VERSION"
           podman manifest push --all both "docker://$IMAGE:latest"
+          # What the name stands for now, for the SBOMs.
+          digests=$(podman manifest inspect "$IMAGE:v$VERSION" |
+              jq -ce '[.manifests[] | {arch: .platform.architecture, digest}]')
+          echo "digests=$digests" >> "$GITHUB_OUTPUT"
+
+  sbom:
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/bootc-sbom.yml
+    with:
+      name: base-bootable
+      image: ghcr.io/${{ github.repository }}/debian-bootc
+      digests: ${{ needs.publish.outputs.digests }}
