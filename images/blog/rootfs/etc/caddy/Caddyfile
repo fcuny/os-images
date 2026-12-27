@@ -6,7 +6,7 @@
 	{$CADDY_GLOBAL_OPTIONS}
 }
 
-vm.fcuny.net {
+fcuny.net, vm.fcuny.net {
 	encode
 	reverse_proxy unix//run/blog-server.sock
 

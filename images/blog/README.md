@@ -4,7 +4,7 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 
 - **No sshd.** Nobody logs in to the machine: a change is a new image.
 - **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` like [the demo's](../../examples/sealed-demo/README.md) doesn't allow.
-- **Caddy**, serving `vm.fcuny.net` over HTTPS, with a certificate from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes.
+- **Caddy**, serving `fcuny.net` and `vm.fcuny.net` over HTTPS, with certificates from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes.
 
 - **The website comes as a signed image**, separate from the OS. See below.
 
@@ -52,7 +52,7 @@ A bad update isn't rolled back: the machine is recreated from a good image.
 
 [SETUP.md](SETUP.md) has the commands that created the project, network, buckets, registry, CI access and keys.
 
-The blog runs on an e2-micro in its own project, `fcuny-blog`. It has two reserved external addresses, `blog-ipv4` and `blog-ipv6`, in the subnet `blog-dual` of the network `blog`, whose firewall rules let in ports 80 and 443, and ICMP. Its name, `vm.fcuny.net`, has an A and an AAAA record on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. The publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy: ghcr.io has no IPv6 address, and the VM once had nothing else.
+The blog runs on an e2-micro in its own project, `fcuny-blog`. It has two reserved external addresses, `blog-ipv4` and `blog-ipv6`, in the subnet `blog-dual` of the network `blog`, whose firewall rules let in ports 80 and 443, and ICMP. Its names, `fcuny.net` and `vm.fcuny.net`, have A and AAAA records on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. The publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy: ghcr.io has no IPv6 address, and the VM once had nothing else.
 
 `BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
 
