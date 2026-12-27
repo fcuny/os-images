@@ -127,8 +127,10 @@ if [ "$name" = blog ]; then
         transfer sysupdate.server.d/10-server.transfer; } | base64 -w0)
     # Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
     # which would check the real machine and fail.
-    site_name=$(sed -n 's/^\([a-z0-9.-]*\) {$/\1/p' "$image_dir/rootfs/etc/caddy/Caddyfile")
-    [ -n "$site_name" ] || fail "no site name in the Caddyfile"
+    # The line has every name of the site, separated by commas.
+    read -ra site_names < <(sed -n 's/^\([a-z0-9., -]*\) {$/\1/p' "$image_dir/rootfs/etc/caddy/Caddyfile" | tr -d ,)
+    [ ${#site_names[@]} -gt 0 ] || fail "no site name in the Caddyfile"
+    site_name=${site_names[0]}
     caddy_options=$(printf '[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n' | base64 -w0)
 fi
 
@@ -263,18 +265,22 @@ check_sealed-demo() { # VERSION
         -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
 }
 expected_page=$image_dir/rootfs/usr/share/blog/index.html
-page() { # the site's page, over HTTPS, from Caddy's own certificate authority
-    curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/"
+page() { # [NAME]: the site's page, over HTTPS, from Caddy's own certificate authority
+    local name=${1:-$site_name}
+    curl -fsS -k --max-time 10 --resolve "$name:$https_port:127.0.0.1" "https://$name:$https_port/"
 }
 check_blog() { # VERSION
-    local listening caddy redirect tries=20
-    # Caddy signs the certificate in the background as it starts.
-    until page > "$work/page.html" 2>/dev/null || [ $((tries -= 1)) -eq 0 ]; do sleep 1; done
-    page > "$work/page.html" || fail "no answer over HTTPS"
-    cmp "$work/page.html" "$expected_page" || fail "not the page of $expected_page"
-    redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 -H "Host: $site_name" \
-        "http://127.0.0.1:$http_port/")
-    [ "$redirect" = "308 https://$site_name/" ] || fail "port 80 doesn't redirect to HTTPS: $redirect"
+    local listening caddy redirect name tries
+    for name in "${site_names[@]}"; do
+        # Caddy signs the certificates in the background as it starts.
+        tries=20
+        until page "$name" > "$work/page.html" 2>/dev/null || [ $((tries -= 1)) -eq 0 ]; do sleep 1; done
+        page "$name" > "$work/page.html" || fail "no answer over HTTPS for $name"
+        cmp "$work/page.html" "$expected_page" || fail "not the page of $expected_page for $name"
+        redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 -H "Host: $name" \
+            "http://127.0.0.1:$http_port/")
+        [ "$redirect" = "308 https://$name/" ] || fail "port 80 doesn't redirect $name to HTTPS: $redirect"
+    done
     # shellcheck disable=SC2016
     [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
     # Caddy warns that the test's shell has no HOME.

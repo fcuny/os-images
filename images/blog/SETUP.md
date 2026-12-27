@@ -58,9 +58,9 @@ gcloud compute addresses create blog-ipv6 --project $PROJECT --region $REGION --
 
 The IPv4 address costs about $3.65 a month, and IPv6 is free. The VM started with only IPv6, in a subnet named `blog`, but readers without IPv6 couldn't reach it. Google Cloud can't add IPv4 to an IPv6-only subnet or VM, so the VM was recreated in a new subnet. The copy of the OS image in Artifact Registry is from that time: ghcr.io has no IPv6 address.
 
-### The name
+### The names
 
-`vm.fcuny.net` has an A and an AAAA record in fcuny.net's DNS, on Cloudflare, for the reserved addresses (`gcloud compute addresses list --project $PROJECT`). Both must stay DNS only, without Cloudflare's proxy: Let's Encrypt checks the machine itself, and TLS ends on the machine. When the addresses change, update the records before the VM boots, or Let's Encrypt's first checks fail.
+`fcuny.net` and `vm.fcuny.net` each have an A and an AAAA record in fcuny.net's DNS, on Cloudflare, for the reserved addresses (`gcloud compute addresses list --project $PROJECT`). They must stay DNS only, without Cloudflare's proxy: Let's Encrypt checks the machine itself, and TLS ends on the machine. When the addresses change, update the records before the VM boots, or Let's Encrypt's first checks fail.
 
 ## 3. Storage
 
