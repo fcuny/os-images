@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# apt-install ARG...: `apt-get install ARG...`, with the packages that Debian had on $SNAPSHOT, a date such as
+# 20261225T202854Z (pins/debian-packages.json). Runs as root in a container, for the Containerfiles and test-sealed.
+# The image keeps its own apt sources.
+set -eu
+: "${SNAPSHOT:?is the date of the packages}"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sources=$tmp/snapshot.sources
+sed -E "s,^URIs: http://deb.debian.org/(debian|debian-security)$,URIs: https://snapshot.debian.org/archive/\1/$SNAPSHOT," \
+    /etc/apt/sources.list.d/debian.sources > "$sources"
+# If Debian writes its sources in another way, sed changes nothing.
+if ! grep -q '^URIs:' "$sources" || grep '^URIs:' "$sources" | grep -v "/$SNAPSHOT\$" >&2; then
+    echo "apt-install: can't replace every URL of debian.sources" >&2
+    exit 1
+fi
+# The index of a snapshot expires after a week, but apt still checks its signature. Without Error-Mode, a failed
+# download is only a warning.
+cat > "$tmp/apt.conf" <<CONF
+Dir::Etc::sourcelist "$sources";
+Dir::Etc::sourceparts "-";
+Acquire::Check-Valid-Until "false";
+APT::Update::Error-Mode "any";
+CONF
+# Debian's own image has no certificates. The build mounts some there.
+ca=/run/ca-certificates.crt
+[ ! -e $ca ] || echo "Acquire::https::CAInfo \"$ca\";" >> "$tmp/apt.conf"
+export APT_CONFIG="$tmp/apt.conf"
+apt-get update -q
+apt-get install -y -q "$@"
+apt-get clean

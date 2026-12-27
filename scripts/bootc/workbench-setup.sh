@@ -32,7 +32,7 @@ cat > /usr/local/bin/bootc-build-image <<'BUILD'
 # bootc-build-image VERSION REGISTRY: build that version and push it as :vVERSION and :latest.
 set -euo pipefail
 v=$1 reg=$2 img=$2/debian-bootc
-rm -rf /work/src && cp -a /src /work/src && cd /work/src
+rm -rf /work/src /work/scripts && cp -a /src /work/src && cp -a /scripts /work/scripts && cd /work/src
 start=$(date +%s)
 # This is podman and not otary, which has no --network and repeats every step for a new version. The pins
 # are the ones that otary.toml gives base-bootable and bootc.
@@ -43,6 +43,7 @@ podman build --no-hostname --no-hosts --network=host \
     --build-arg RUST="$(jq -er '"\(.image)@\(.digest)"' /pins/rust.json)" \
     --build-arg BOOTC_VERSION="$(jq -er .tag /pins/bootc.json)" \
     --build-arg BOOTC_COMMIT="$(jq -er .commit /pins/bootc.json)" \
+    --build-arg SNAPSHOT="$(jq -er .date /pins/debian-packages.json)" --build-context scripts=/work/scripts \
     --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" \
     -t "$img:v$v" -t "$img:latest" . > "/out/bootc-build-v$v.log" 2>&1 ||
     { tail -30 "/out/bootc-build-v$v.log"; exit 1; }
