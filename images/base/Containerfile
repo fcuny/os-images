@@ -4,13 +4,15 @@
 # Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
 # The args without a default are the pins: otary.toml says which ones, and
-# pins/ has their values. Build it with `otary build`.
+# pins/ has their values. Build it with `otary build`. Its `scripts` context has
+# scripts/bootc/apt-install, which takes the packages from the date in SNAPSHOT.
 
 # slim is Debian without docs, man pages and translations. Its dpkg settings
 # (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is installed here,
 # and in images built FROM this one. Copyright files stay.
 ARG DEBIAN
-# Only the compiler comes from this one.
+# The compiler comes from this one, and the certificates for the downloads of
+# packages: Debian's image has none.
 ARG RUST
 # Where the compiled bootc comes from: the stage below, or the image that otary
 # made of it (image.bootc in otary.toml).
@@ -25,16 +27,18 @@ FROM ${DEBIAN} AS compile
 # The build has no terminal: debconf uses its noninteractive frontend instead
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
-ARG BOOTC_VERSION
-ARG BOOTC_COMMIT
-RUN apt-get update -q && \
-    apt-get install -y -q --no-install-recommends \
+ARG SNAPSHOT
+RUN --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
+    --mount=type=bind,from=scripts,target=/run/scripts \
+    /run/scripts/apt-install --no-install-recommends \
         ca-certificates git build-essential pkgconf \
         libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
 COPY --from=rust /usr/local/cargo/ /usr/local/cargo/
 COPY --from=rust /usr/local/rustup/ /usr/local/rustup/
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 # The tag can move, the commit can't.
+ARG BOOTC_VERSION
+ARG BOOTC_COMMIT
 RUN git clone -q --depth 1 --branch "$BOOTC_VERSION" https://github.com/bootc-dev/bootc /src && \
     test "$(git -C /src rev-parse HEAD)" = "$BOOTC_COMMIT"
 WORKDIR /src
@@ -53,6 +57,7 @@ FROM ${BOOTC_FROM} AS bootc
 FROM ${DEBIAN} AS no-initramfs
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
+ARG SNAPSHOT
 COPY --from=bootc / /
 # Before the first install: apt doesn't install recommended packages, and dpkg
 # leaves out podman's test helper.
@@ -65,14 +70,14 @@ COPY rootfs/etc/dpkg/ /etc/dpkg/
 # download them if a later one deleted them. The kernel stays in
 # /usr/lib/modules.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
-    apt-get update -q && \
-    INITRD=No apt-get install -y -q \
+    --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
+    --mount=type=bind,from=scripts,target=/run/scripts \
+    INITRD=No /run/scripts/apt-install \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
         "linux-image-cloud-$(dpkg --print-architecture)" dracut \
         libostree-1-1 composefs skopeo podman zstd \
         e2fsprogs dosfstools fdisk util-linux \
         openssh-server ca-certificates iproute2 less && \
-    apt-get clean && \
     # bootc unpacks /var only at install, so dpkg's database there would
     # describe the installed version after an update. Keep it in the image
     # instead, where Fedora keeps rpm's; tmpfiles links it on older hosts.

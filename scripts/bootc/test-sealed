@@ -99,9 +99,12 @@ if [ "$name" = blog ]; then
             fail "building the test server"
     done
     : > "$work/servers/4/usr/bin/site"
-    podman run --rm -v "$root/scripts/blog:/s:ro" -v "$work:/w" "$(pinned debian)" sh -c '
+    # The container has no certificates: apt-install takes the host's.
+    podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
+        -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
+        -e SNAPSHOT="$(jq -er .date "$root/pins/debian-packages.json")" "$(pinned debian)" sh -c '
         set -e
-        apt-get update -q && apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
+        /apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
         cd /w/sites
         /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
         systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \

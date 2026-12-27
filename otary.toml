@@ -6,15 +6,18 @@
 [image.bootc]
 context = "images/base"
 target = "builder"
-args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit" }
+args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_VERSION = "pin.bootc.tag", BOOTC_COMMIT = "pin.bootc.commit", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { scripts = ["scripts/bootc/apt-install"] }
 
 [image.base]
 context = "images/base"
-args = { DEBIAN = "pin.debian.ref", BOOTC_FROM = "image.bootc", VARIANT = "no-initramfs" }
+args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_FROM = "image.bootc", VARIANT = "no-initramfs", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { scripts = ["scripts/bootc/apt-install"] }
 
 [image.base-bootable]
 context = "images/base"
-args = { DEBIAN = "pin.debian.ref", BOOTC_FROM = "image.bootc" }
+args = { DEBIAN = "pin.debian.ref", RUST = "pin.rust.ref", BOOTC_FROM = "image.bootc", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { scripts = ["scripts/bootc/apt-install"] }
 release_args = ["IMAGE_VERSION"]
 
 [image.demo-unsealed]
@@ -24,18 +27,19 @@ release_args = ["IMAGE_VERSION"]
 
 [image.demo]
 context = "sealing"
-args = { BASE = "image.demo-unsealed" }
-contexts = { keys = ["examples/sealed-demo/secureboot.crt", "examples/sealed-demo/pcr-signing.pem"] }
+args = { BASE = "image.demo-unsealed", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { keys = ["examples/sealed-demo/secureboot.crt", "examples/sealed-demo/pcr-signing.pem"], scripts = ["scripts/bootc/apt-install"] }
 
 [image.blog-unsealed]
 context = "images/blog"
-args = { BASE = "image.base", CADDY_VERSION = "pin.caddy.version", CADDY_SHA256 = "pin.caddy.sha256.amd64" }
+args = { BASE = "image.base", CADDY_VERSION = "pin.caddy.version", CADDY_SHA256 = "pin.caddy.sha256.amd64", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { scripts = ["scripts/bootc/apt-install"] }
 release_args = ["IMAGE_VERSION"]
 
 [image.blog]
 context = "sealing"
-args = { BASE = "image.blog-unsealed" }
-contexts = { keys = ["images/blog/secureboot.crt", "images/blog/pcr-signing.pem"] }
+args = { BASE = "image.blog-unsealed", SNAPSHOT = "pin.debian-packages.date" }
+contexts = { keys = ["images/blog/secureboot.crt", "images/blog/pcr-signing.pem"], scripts = ["scripts/bootc/apt-install"] }
 
 [test.demo]
 images = ["demo", "base-bootable"]
@@ -54,9 +58,11 @@ files = [
     ".github/actions/otary",
     ".github/workflows/bootc-test.yml",
     "pins/caddy.json",
+    "pins/debian-packages.json",
     "pins/debian.json",
     "pins/registry.json",
     "scripts/blog",
+    "scripts/bootc/apt-install",
     "scripts/bootc/install-disk",
     "scripts/bootc/seal",
     "scripts/bootc/test-sealed",

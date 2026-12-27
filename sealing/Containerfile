@@ -11,8 +11,10 @@
 #
 # The TPM releases the key to /var only to a UKI whose boot measurements the
 # PCR key signed. Both private keys are build secrets. KEYS is the directory
-# with their public halves, secureboot.crt and pcr-signing.pem:
-#   podman build --build-arg BASE=IMAGE --build-context keys=KEYS \
+# with their public halves, secureboot.crt and pcr-signing.pem. DATE is the date
+# of Debian's packages (scripts/bootc/apt-install):
+#   podman build --build-arg BASE=IMAGE --build-arg SNAPSHOT=DATE \
+#       --build-context keys=KEYS --build-context scripts=scripts/bootc \
 #       --secret id=secureboot_key,src=KEY --secret id=pcr_key,src=PCRKEY sealing
 
 ARG BASE
@@ -21,13 +23,14 @@ FROM ${BASE} AS rootfs
 # The build has no terminal: debconf uses its noninteractive frontend instead
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
+ARG SNAPSHOT
 # systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
 # brings the TPM libraries that systemd loads when it needs them.
 # systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
-    apt-get update -q && \
-    apt-get install -y -q --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
-    apt-get clean && rm -rf /var/lib/apt /var/cache/* /var/log/*
+    --mount=type=bind,from=scripts,target=/run/scripts \
+    /run/scripts/apt-install --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
+    rm -rf /var/lib/apt /var/cache/* /var/log/*
 # No boot keeps the last one's /etc (setup-root-conf.toml). The base image's
 # "uninitialized" would make each one a first boot, with a new machine ID
 # and presets applied again. With the empty /etc/machine-id in rootfs,
@@ -42,9 +45,9 @@ COPY rootfs/ /
 FROM rootfs AS tools
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -q && \
-    apt-get install -y -q --no-install-recommends systemd-ukify sbsigntool && \
-    apt-get clean
+ARG SNAPSHOT
+RUN --mount=type=bind,from=scripts,target=/run/scripts \
+    /run/scripts/apt-install --no-install-recommends systemd-ukify sbsigntool
 
 # The firmware loads systemd-boot first, so it needs a signature too.
 # bootctl, which bootc install runs, installs a .signed loader in place of

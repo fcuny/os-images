@@ -22,7 +22,7 @@ GitHub Actions publishes the bootc images, for both architectures:
 
 ## Dependencies
 
-Each file in `pins/` names one dependency and its exact version: a commit, a digest or a checksum. [otary](https://github.com/fcuny/otary) gives those values to the builds, as `otary.toml` says, and builds only the images that changed. The Containerfiles have no versions of their own, so build them with `otary build`, on Linux:
+Each file in `pins/` names one dependency and its exact version: a commit, a digest, a checksum or a date. [otary](https://github.com/fcuny/otary) gives those values to the builds, as `otary.toml` says, and builds only the images that changed. The Containerfiles have no versions of their own, so build them with `otary build`, on Linux:
 
 ```sh
 otary pin list               # the pins, and what uses them
@@ -32,9 +32,12 @@ otary build base-bootable    # build an image, and the ones below it
 
 [Renovate](https://docs.renovatebot.com) can update the pins (`renovate.json`), once its GitHub app is installed on this repository. Each update is a pull request, which runs the tests that it affects.
 
+**Debian's packages** in the bootc images come from [snapshot.debian.org](https://snapshot.debian.org), as they were on the date in `pins/debian-packages.json` (`scripts/bootc/apt-install`). So an image gets its security updates only with a new date. Renovate proposes one every Monday, together with the newest `debian:forky-slim`. It changes every image, and compiles bootc again. For an urgent fix, change the date yourself. The machines keep Debian's normal apt sources.
+
 Not pinned yet:
 
-- **Debian's packages.** A build gets the ones of the day.
+- **What the tests run on.** qemu, its firmware and podman are GitHub's and Ubuntu's current ones.
+- **The mkosi example.** The date of its Debian packages is in its own config, and nothing updates it. Its Fedora packages are the current ones.
 - **The workbench.** Its Fedora image and packages are the current ones.
 - **otary itself** is pinned to a commit in `.github/actions/otary`, but nothing updates it.
 

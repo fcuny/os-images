@@ -10,7 +10,7 @@ runs:
     - name: Get otary
       shell: bash
       env:
-        COMMIT: 3014570f2e6e0ca26417d99b792fb7ebfa347899
+        COMMIT: dcd835ea1e445ac4b6b6b84693c1e8be63ec7857
       run: |
         git init -q "$RUNNER_TEMP/otary" && cd "$RUNNER_TEMP/otary"
         git fetch -q --depth 1 https://github.com/fcuny/otary "$COMMIT"
