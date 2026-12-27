@@ -41,6 +41,29 @@ Not pinned yet:
 - **The workbench.** Its Fedora image and packages are the current ones.
 - **otary itself** is pinned to a commit in `.github/actions/otary`, but nothing updates it.
 
+## What is in an image
+
+The workflows that publish images also write the SBOM (software bill of materials) of each one, and sign it. It has:
+
+- Debian's packages, and the Rust crates that bootc is made of (`cargo auditable`)
+- the pins of the build, such as the commit of bootc
+
+GitHub keeps the signed copy. This checks the signature, and writes the SBOM:
+
+```sh
+gh attestation verify oci://ghcr.io/fcuny/os-images/debian-bootc:vN-arm64 --repo fcuny/os-images \
+    --signer-workflow fcuny/os-images/.github/workflows/bootc-sbom.yml \
+    --predicate-type https://spdx.dev/Document/v2.3 --format json |
+    jq '.[0].verificationResult.statement.predicate' > sbom.spdx.json
+```
+
+- **Use the name of one architecture,** such as `:vN-arm64`. `:vN` and `:latest` name both, and have no SBOM of their own.
+- **The signature is on the SBOM,** and says which image it describes. The hosts don't check it.
+- **For known vulnerabilities,** use `grype sbom:sbom.spdx.json --distro debian:14`. Without `--distro`, it reports the ones of every Debian release.
+- **An image from before this has none.**
+
+To write one yourself, use `otary sbom base-bootable --image IMAGE`, on the commit that the image comes from.
+
 ## License
 
 The scripts and the configuration are licensed under LGPL-2.1-or-later, the same license as the ParticleOS files they build on. See [LICENSE](LICENSE).

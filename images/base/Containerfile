@@ -31,11 +31,26 @@ ARG SNAPSHOT
 RUN --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
     --mount=type=bind,from=scripts,target=/run/scripts \
     /run/scripts/apt-install --no-install-recommends \
-        ca-certificates git build-essential pkgconf \
+        ca-certificates curl git build-essential pkgconf \
         libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
 COPY --from=rust /usr/local/cargo/ /usr/local/cargo/
 COPY --from=rust /usr/local/rustup/ /usr/local/rustup/
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
+# cargo-auditable adds the list of crates to the programs that it compiles, so that
+# the SBOM has them.
+ARG AUDITABLE_VERSION
+ARG AUDITABLE_SHA256_AMD64
+ARG AUDITABLE_SHA256_ARM64
+RUN case $(uname -m) in \
+        x86_64) sum=$AUDITABLE_SHA256_AMD64 ;; \
+        aarch64) sum=$AUDITABLE_SHA256_ARM64 ;; \
+    esac && \
+    name=cargo-auditable-$(uname -m)-unknown-linux-gnu && \
+    curl -fsSL -o /tmp/auditable.tar.xz \
+        "https://github.com/rust-secure-code/cargo-auditable/releases/download/$AUDITABLE_VERSION/$name.tar.xz" && \
+    echo "$sum  /tmp/auditable.tar.xz" | sha256sum -c - && \
+    tar -xJf /tmp/auditable.tar.xz -C /tmp && \
+    install "/tmp/$name/cargo-auditable" /usr/local/cargo/bin/
 # The tag can move, the commit can't.
 ARG BOOTC_VERSION
 ARG BOOTC_COMMIT
@@ -46,7 +61,7 @@ WORKDIR /src
 # (it made /usr/bin/bootc 416 MB). Nothing splits it here, so don't build it.
 # Cargo then strips the standard library's debug info too, and keeps symbols.
 ENV CARGO_PROFILE_RELEASE_DEBUG=false
-RUN make bin install DESTDIR=/output DISABLE_DOCS=1
+RUN make bin install DESTDIR=/output DISABLE_DOCS=1 CARGO="cargo auditable"
 
 # Only the files that bootc installs.
 FROM scratch AS builder

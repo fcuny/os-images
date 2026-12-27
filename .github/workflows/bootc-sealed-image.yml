@@ -6,6 +6,7 @@
 #   Artifact Registry in the blog's Google Cloud project, which the blog's VM tracks: ghcr.io has no
 #   IPv6 address, and the VM once had only IPv6.
 # The amd64 image is also installed on a disk, for scripts/bootc/gce-image.
+# Each image gets a signed SBOM (bootc-sbom.yml).
 #
 # The boot test runs first (bootc-test.yml), on this commit with throwaway keys. It checks the same build,
 # not the bytes published here.
@@ -134,8 +135,12 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-26.04
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digests: ${{ steps.publish.outputs.digests }}
     steps:
       - name: Publish one name for all architectures
+        id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCHES: ${{ needs.plan.outputs.arches }}
@@ -145,6 +150,23 @@ jobs:
           for arch in $ARCHES; do podman manifest add all "docker://$IMAGE:v$VERSION-$arch"; done
           podman manifest push --all all "docker://$IMAGE:v$VERSION"
           podman manifest push --all all "docker://$IMAGE:latest"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          # What the name stands for now, for the SBOMs.
+          digests=$(podman manifest inspect "$IMAGE:v$VERSION" |
+              jq -ce '[.manifests[] | {arch: .platform.architecture, digest}]')
+          echo "digests=$digests" >> "$GITHUB_OUTPUT"
+
+  sbom:
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/bootc-sbom.yml
+    with:
+      name: ${{ inputs.image == 'blog' && 'blog' || 'demo' }}
+      image: ${{ needs.publish.outputs.image }}
+      digests: ${{ needs.publish.outputs.digests }}
 
   # bootc install runs the image's own bootc, so it needs an amd64 machine: the
   # workbench on an Apple silicon Mac only installs arm64 images.
