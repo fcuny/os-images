@@ -31,7 +31,7 @@ The website can also come as a program that serves it, in an image signed with t
 
 ### The static sites with their own images
 
-`fcuny.net/cheeseboard/` and `fcuny.net/cpuids/` come from their own repositories. Each one builds, signs and uploads an image when something is merged there, with the action [`publish-site`](../../.github/actions/publish-site/action.yml). Nothing else has to run for the site to change.
+`fcuny.net/cheeseboard/` and `fcuny.net/cpuids/` come from their own repositories. Each one builds, signs and uploads an image when something is merged there, with the action [`publish-site`](../../.github/actions/publish-site/action.yml), which runs `site-image build` and `site-image publish`. Nothing else has to run for the site to change.
 
 - **Download:** `image-update@NAME.timer` runs `image-update@NAME.service` every five minutes. It takes the newest `NAME_VERSION.raw` from the bucket's `NAME/` directory, which has its own `SHA256SUMS`.
 - **Check:** the image must be signed, and its file `image-release` must name the site and the version. It can only have files and directories: Caddy follows links, so one could publish Caddy's own private keys. A refused image is deleted, and Caddy keeps the one it has.

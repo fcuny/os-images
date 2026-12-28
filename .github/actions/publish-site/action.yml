@@ -19,6 +19,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # Before the key is on this machine. go.mod says which Go: the runner's own one downloads it.
+    - name: Build the site-image command
+      shell: bash
+      run: |
+        GOTOOLCHAIN=auto CGO_ENABLED=0 go -C "$GITHUB_ACTION_PATH/../../.." build -o "$RUNNER_TEMP/bin/" ./cmd/site-image
+
     - name: Build the signed image
       shell: bash
       env:
@@ -26,33 +32,9 @@ runs:
         DIRECTORY: ${{ inputs.directory }}
         SIGNING_KEY: ${{ inputs.signing-key }}
       run: |
-        root=$(realpath "$GITHUB_ACTION_PATH/../../..")
-        case $NAME in ''|*[!a-z0-9-]*) echo "not a site's name: $NAME" >&2; exit 1;; esac
-        test -f "$DIRECTORY/index.html"
-        # The VM refuses these: Caddy would follow links.
-        [ -z "$(find "$DIRECTORY" ! -type f ! -type d -print -quit)" ] ||
-          { echo "the site has more than files and directories" >&2; exit 1; }
-        # Before the key is on this machine. go.mod says which Go: the runner's own one downloads it.
-        GOTOOLCHAIN=auto CGO_ENABLED=0 go -C "$root" build -o "$RUNNER_TEMP/bin/" ./cmd/site-image
-        version=$(date -u +%Y%m%d%H%M%S)
-        work=$(mktemp -d "$RUNNER_TEMP/publish-site.XXXXXX")
-        trap 'rm -f "$work/key"' EXIT
-        # The VM checks that the image is for this site, and has the version in its file name.
-        mkdir "$work/tree" "$work/out"
-        cp -R "$DIRECTORY" "$work/tree/$NAME"
-        printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' "$NAME" "$version" > "$work/tree/image-release"
-        (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$work/key")
-        docker run --rm -v "$RUNNER_TEMP/bin/site-image:/usr/local/bin/site-image:ro" \
-          -v "$root/images/blog/$NAME-signing.crt:/crt:ro" -v "$work/tree:/tree:ro" -v "$work/key:/key:ro" -v "$work/out:/out" \
-          -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
-          -v "$root/images/apt:/run/apt:ro" -e APT_CONFIG=/run/apt/mounted-ca.conf \
-          docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
-            set -e
-            apt-get update -q
-            apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
-            site-image pack /tree /key /crt /out/image.raw'
-        { echo "IMAGE=${NAME}_$version.raw"; echo "OUT=$work/out"; } >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/bin/site-image" build "$GITHUB_ACTION_PATH/../../.." "$NAME" "$DIRECTORY" "$RUNNER_TEMP/site-image"
 
+    # After the build: this writes its credentials in the caller's checkout, which can have the site in it.
     - name: Authenticate to Google Cloud
       uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
       with:
@@ -62,15 +44,6 @@ runs:
     - name: Upload the image
       shell: bash
       env:
-        FOLDER: gs://fcuny-blog-site/${{ inputs.name }}
         NAME: ${{ inputs.name }}
       run: |
-        cd "$OUT"
-        sudo mv image.raw "$IMAGE" && sudo chown "$USER" "$IMAGE"
-        sha256sum "$IMAGE" > SHA256SUMS
-        # The image first, so SHA256SUMS never lists one that isn't there. Not cached, or the VM could see an
-        # old list for an hour.
-        gcloud storage cp "$IMAGE" "$FOLDER/$IMAGE"
-        gcloud storage cp --cache-control=no-store SHA256SUMS "$FOLDER/SHA256SUMS"
-        # Keep the previous image too, for a VM that read the old list a moment ago.
-        gcloud storage ls "$FOLDER/${NAME}_*.raw" | sort -V | head -n -2 | xargs -r gcloud storage rm
+        "$RUNNER_TEMP/bin/site-image" publish "$NAME" "$RUNNER_TEMP/site-image"

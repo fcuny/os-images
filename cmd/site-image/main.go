@@ -2,7 +2,12 @@
 
 // Command site-image makes the disk images that the blog's machine downloads (images/blog).
 //
+//	site-image build REPOSITORY NAME DIRECTORY OUT
+//	site-image publish NAME OUT
 //	site-image pack TREE KEY CERT OUT
+//
+// build and publish are for the static sites with their own images. The action publish-site runs them, in the
+// repositories of these sites. They need docker, and gcloud with access to the site's folder of the bucket.
 //
 // pack packs the directory TREE into a disk image at OUT, signed with KEY: its files in an erofs partition,
 // their dm-verity hashes, and a signature of the root hash. The blog's machine accepts the image if CERT is in
@@ -21,26 +26,49 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"fcuny.net/os-images/internal/run"
 )
 
-const usage = run.UsageError("site-image pack TREE KEY CERT OUT")
+const usage = run.UsageError(`site-image COMMAND
+  build REPOSITORY NAME DIRECTORY OUT   make the signed image of the site NAME, from its files in DIRECTORY, in
+                                        the directory OUT; REPOSITORY is a checkout of os-images, and
+                                        $SIGNING_KEY the site's private key
+  publish NAME OUT                      upload that image to where the blog's machine downloads it
+  pack TREE KEY CERT OUT                pack a directory in a signed image, with this machine's systemd-repart`)
 
 //go:embed site.repart.d
 var definitions embed.FS
 
 func main() {
 	run.Main("site-image", func(ctx context.Context, args []string) error {
-		return siteImage(ctx, run.Command, args)
+		return siteImage(ctx, run.Command, os.Stdout, args)
 	})
 }
 
-func siteImage(ctx context.Context, command run.Func, args []string) error {
-	if len(args) != 5 || args[0] != "pack" {
+func siteImage(ctx context.Context, command run.Func, stdout io.Writer, args []string) error {
+	if len(args) == 0 {
 		return usage
 	}
-	return pack(ctx, command, args[1], args[2], args[3], args[4])
+	name, args := args[0], args[1:]
+	switch {
+	case name == "build" && len(args) == 4:
+		key := os.Getenv("SIGNING_KEY")
+		// The programs that this runs don't need it.
+		if err := os.Unsetenv("SIGNING_KEY"); err != nil {
+			return err
+		}
+		return build(ctx, command, stdout, site{
+			repository: args[0], name: args[1], directory: args[2], key: key,
+			version: time.Now().UTC().Format("20060102150405"),
+		}, args[3])
+	case name == "publish" && len(args) == 2:
+		return publish(ctx, command, stdout, args[0], args[1])
+	case name == "pack" && len(args) == 4:
+		return pack(ctx, command, args[0], args[1], args[2], args[3])
+	}
+	return usage
 }
 
 func pack(ctx context.Context, command run.Func, tree, key, cert, out string) error {

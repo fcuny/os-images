@@ -17,11 +17,12 @@ import (
 )
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"pack"}, {"pack", "tree", "key", "cert"}, {"pack", "a", "b", "c", "d", "e"}, {"tree", "key", "cert", "out", "more"}} {
+	for _, args := range [][]string{nil, {"pack"}, {"pack", "tree", "key", "cert"}, {"pack", "a", "b", "c", "d", "e"}, {"tree", "key", "cert", "out", "more"},
+		{"build", "repo", "name", "dir"}, {"publish", "name"}, {"publish", "name", "out", "more"}} {
 		err := siteImage(t.Context(), func(context.Context, io.Writer, string, ...string) error {
 			t.Errorf("%q: ran a program", args)
 			return nil
-		}, args)
+		}, io.Discard, args)
 		if want := run.UsageError(""); !errors.As(err, &want) {
 			t.Errorf("%q: got %v, want the usage", args, err)
 		}
@@ -59,7 +60,7 @@ func TestPack(t *testing.T) {
 				t.Errorf("the old image is still there: %v", err)
 			}
 			return failure
-		}, []string{"pack", "tree", "key", "cert", out})
+		}, io.Discard, []string{"pack", "tree", "key", "cert", out})
 		if !errors.Is(err, failure) || calls != 1 {
 			t.Errorf("got %v after %d calls, want %v", err, calls, failure)
 		}
