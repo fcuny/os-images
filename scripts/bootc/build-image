@@ -8,4 +8,4 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$1 tag=$2
 shift 2
 # The Containerfiles remove /etc/hostname, which podman bind-mounts into RUN steps unless told not to.
-podman build --no-hostname --no-hosts --build-context scripts="$root/scripts/bootc" "$@" -t "$tag" "$dir"
+podman build --no-hostname --no-hosts --build-context apt="$root/images/apt" "$@" -t "$tag" "$dir"

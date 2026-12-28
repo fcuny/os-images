@@ -7,9 +7,9 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the blog builds on | arm64, amd64 |
 | [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd | amd64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | |
-| [`scripts`](scripts/README.md) | The scripts that build and boot them, and what they need | macOS on Apple silicon |
+| [`scripts`](scripts/README.md) | The scripts that build, test and run them, and what they need | |
 
-To try the bootc image on a Mac, check the [requirements](scripts/README.md#requirements), then follow its [walkthrough](images/base/README.md#walkthrough). The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
+The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
 
 GitHub Actions publishes both images:
 
@@ -26,12 +26,11 @@ scripts/bootc/build-image images/base localhost/debian-bootc
 
 [Renovate](https://docs.renovatebot.com) updates the pins every Saturday, in the **renovate** workflow (`renovate.json`). It needs a GitHub App, [set up once](.github/renovate.md). Each update is a pull request, which runs the tests. For an urgent fix, change the pin yourself, or run the workflow: `gh workflow run renovate.yml`. What you tick in Renovate's dashboard issue, or in a pull request, waits for the next run too.
 
-**Debian's packages** in the bootc images come from [snapshot.debian.org](https://snapshot.debian.org), as they were on the date in `scripts/bootc/apt-install`. So an image gets its security updates only with a new date. Renovate proposes one together with the newest `debian:forky-slim`. It changes every image, and compiles bootc again. The machines keep Debian's normal apt sources.
+**Debian's packages** in the bootc images come from [snapshot.debian.org](https://snapshot.debian.org), as they were on the date in `images/apt/snapshot.sources`. So an image gets its security updates only with a new date. Renovate proposes one together with the newest `debian:forky-slim`. It changes every image, and compiles bootc again. The machines keep Debian's normal apt sources.
 
 Not pinned yet:
 
 - **What the tests run on.** qemu, its firmware and podman are GitHub's and Ubuntu's current ones.
-- **The workbench.** Its Fedora image and packages are the current ones.
 
 ## What is in an image
 

@@ -98,12 +98,13 @@ static_site cheeseboard-3 cpuids 3
 static_site cheeseboard-5 cheeseboard 1
 ln -s /etc/passwd "$work/static/cheeseboard-4/cheeseboard/link"
 static_site cpuids-1 cpuids 1
-# The container has no certificates: apt-install takes the host's.
-podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
-    -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
+# The container has no certificates: apt takes the host's.
+podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/images/apt:/run/apt:ro" -v "$work:/w" \
+    -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro -e APT_CONFIG=/run/apt/mounted-ca.conf \
     docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
     set -e
-    /apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
     cd /w/sites
     /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
     systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \

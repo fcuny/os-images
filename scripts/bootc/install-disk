@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # install-disk IMAGE TARGET DISK: install a bootc image, from root's podman storage, on a fresh 10G
 # disk image at DISK. The host tracks TARGET. Runs as root on Linux, on a machine of the image's architecture.
-# CI uses it; on the Mac, the workbench has its own (scripts/bootc/workbench-setup.sh).
 set -eu
 [ $# -eq 3 ] || { echo "usage: $0 IMAGE TARGET DISK" >&2; exit 2; }
 dir=$(cd "$(dirname "$3")" && pwd) disk=$(basename "$3")

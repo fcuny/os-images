@@ -13,7 +13,7 @@
 # PCR key signed. Both private keys are build secrets. KEYS is the directory
 # with their public halves, secureboot.crt and pcr-signing.pem:
 #   podman build --build-arg BASE=IMAGE \
-#       --build-context keys=KEYS --build-context scripts=scripts/bootc \
+#       --build-context keys=KEYS --build-context apt=images/apt \
 #       --secret id=secureboot_key,src=KEY --secret id=pcr_key,src=PCRKEY sealing
 
 ARG BASE
@@ -26,8 +26,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 # brings the TPM libraries that systemd loads when it needs them.
 # systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
-    --mount=type=bind,from=scripts,target=/run/scripts \
-    /run/scripts/apt-install --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
+    --mount=type=bind,from=apt,target=/run/apt \
+    export APT_CONFIG=/run/apt/apt.conf && \
+    apt-get update -q && \
+    apt-get install -y -q --no-install-recommends systemd-tpm systemd-repart systemd-cryptsetup && \
     rm -rf /var/lib/apt /var/cache/* /var/log/*
 # No boot keeps the last one's /etc (setup-root-conf.toml). The base image's
 # "uninitialized" would make each one a first boot, with a new machine ID
@@ -43,8 +45,10 @@ COPY rootfs/ /
 FROM rootfs AS tools
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
-RUN --mount=type=bind,from=scripts,target=/run/scripts \
-    /run/scripts/apt-install --no-install-recommends systemd-ukify sbsigntool
+RUN --mount=type=bind,from=apt,target=/run/apt \
+    export APT_CONFIG=/run/apt/apt.conf && \
+    apt-get update -q && \
+    apt-get install -y -q --no-install-recommends systemd-ukify sbsigntool
 
 # The firmware loads systemd-boot first, so it needs a signature too.
 # bootctl, which bootc install runs, installs a .signed loader in place of

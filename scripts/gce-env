@@ -1,16 +1,11 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # shellcheck shell=sh disable=SC2034
-# Sourced by the gce-* scripts. The defaults are this repository's own project;
+# Sourced by the scripts that use Google Cloud. The defaults are the blog's own project;
 # set these in your shell to use another:
 #   GCE_PROJECT  the project to use
-#   GCE_ZONE     a zone with C4A machines, or any zone for BLOG=1
+#   GCE_ZONE     the VM's zone
 #   GCE_BUCKET   a private bucket, for uploading the image
-# BLOG=1 picks the blog's own project and its private bucket instead.
-if [ -n "${BLOG:-}" ]; then
-    GCE_PROJECT=${GCE_PROJECT:-fcuny-blog}
-    GCE_BUCKET=${GCE_BUCKET:-fcuny-blog-images}
-fi
-GCE_PROJECT=${GCE_PROJECT:-os-images-515517}
+GCE_PROJECT=${GCE_PROJECT:-fcuny-blog}
 GCE_ZONE=${GCE_ZONE:-us-west1-a}
-GCE_BUCKET=${GCE_BUCKET:-os-images-515517-images}
+GCE_BUCKET=${GCE_BUCKET:-fcuny-blog-images}
 GCE_REGION=${GCE_ZONE%-*}

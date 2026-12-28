@@ -4,7 +4,6 @@
 # (images/blog: status.socket) through Google's IAP tunnel, as the account that gcloud is logged in with.
 # PORT picks the local end of the tunnel.
 set -eu
-export BLOG=1
 . "$(dirname "$0")/../gce-env"
 port=${PORT:-18081}
 log=$(mktemp)
