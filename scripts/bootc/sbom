@@ -1,11 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # sbom IMAGE: write the SBOM (software bill of materials) of an image that podman has, in SPDX.
-# Syft runs without a network. Runs podman and jq on Linux.
+# Syft runs without a network. Runs podman on Linux.
 set -eu
 [ $# -eq 1 ] || { echo "usage: $0 IMAGE" >&2; exit 2; }
-root=$(cd "$(dirname "$0")/../.." && pwd)
-syft=$(jq -er 'select(.image and .digest) | "\(.image)@\(.digest)"' "$root/pins/syft.json")
+syft=ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 podman save -q --format oci-archive -o "$tmp/image.tar" "$1"

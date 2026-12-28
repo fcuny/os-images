@@ -50,7 +50,6 @@ cleanup() {
 }
 trap cleanup EXIT
 step() { printf '\n== %s (%ds)\n' "$1" "$SECONDS"; }
-pinned() { jq -er '"\(.image)@\(.digest)"' "$root/pins/$1.json"; } # PIN: the image it names
 fail() { echo "FAILED: $1" >&2; [ ! -f "$console" ] || tail -60 "$console" >&2; exit 1; }
 
 step "Making throwaway keys"
@@ -113,7 +112,7 @@ if [ "$name" = blog ]; then
     # The container has no certificates: apt-install takes the host's.
     podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
         -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
-        -e SNAPSHOT="$(jq -er .date "$root/pins/debian-packages.json")" "$(pinned debian)" sh -c '
+        docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
         set -e
         /apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
         cd /w/sites
@@ -193,7 +192,7 @@ fi
 
 build 2
 step "Publishing version 2"
-podman run -d -q --name test-registry -p 5000:5000 "$(pinned registry)" >/dev/null
+podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 podman push -q --tls-verify=false "$image:v2" "localhost:5000/$name:latest"
 echo "Compressed layers, in MiB:"
 skopeo inspect --tls-verify=false --format '{{range .LayersData}}{{println .Size}}{{end}}' \
@@ -317,7 +316,7 @@ check_blog() { # VERSION
     # shellcheck disable=SC2016
     [ "$(vm '. /etc/os-release; echo "$IMAGE_ID $IMAGE_VERSION"')" = "blog $1" ] || fail "not blog version $1"
     # Caddy warns that the test's shell has no HOME.
-    caddy=$(jq -er .files.amd64.tag "$root/pins/caddy.json")
+    caddy=$(sed -n 's/^ARG CADDY_VERSION=//p' "$root/images/blog/Containerfile")
     [ "$(vm 'caddy version 2>/dev/null' | cut -d' ' -f1)" = "$caddy" ] || fail "not Caddy $caddy"
     ! vm 'touch /etc/test 2>/dev/null' || fail "/etc is writable"
     # This is why /etc is read-only: an extension can be merged over it, and taken off again.

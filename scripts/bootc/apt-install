@@ -1,17 +1,18 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# apt-install ARG...: `apt-get install ARG...`, with the packages that Debian had on $SNAPSHOT, a date such as
-# 20261225T202854Z (pins/debian-packages.json). Runs as root in a container, for the Containerfiles and test-sealed.
+# apt-install ARG...: `apt-get install ARG...`, with the packages that Debian had on the date below. Runs as root
+# in a container, for the Containerfiles, test-sealed and the publish-site action.
 # The image keeps its own apt sources.
 set -eu
-: "${SNAPSHOT:?is the date of the packages}"
+# Renovate updates it, together with Debian's image (renovate.json).
+snapshot=20261225T202854Z
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sources=$tmp/snapshot.sources
-sed -E "s,^URIs: http://deb.debian.org/(debian|debian-security)$,URIs: https://snapshot.debian.org/archive/\1/$SNAPSHOT," \
+sed -E "s,^URIs: http://deb.debian.org/(debian|debian-security)$,URIs: https://snapshot.debian.org/archive/\1/$snapshot," \
     /etc/apt/sources.list.d/debian.sources > "$sources"
 # If Debian writes its sources in another way, sed changes nothing.
-if ! grep -q '^URIs:' "$sources" || grep '^URIs:' "$sources" | grep -v "/$SNAPSHOT\$" >&2; then
+if ! grep -q '^URIs:' "$sources" || grep '^URIs:' "$sources" | grep -v "/$snapshot\$" >&2; then
     echo "apt-install: can't replace every URL of debian.sources" >&2
     exit 1
 fi

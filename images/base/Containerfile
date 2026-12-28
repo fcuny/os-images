@@ -3,17 +3,10 @@
 # It builds for arm64 and amd64, on a machine of the same architecture.
 # Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
-# The args without a default are the pins in pins/. Build it with
-# scripts/bootc/build-image, which passes them. The `scripts` context has
-# apt-install, which takes the packages from the date in SNAPSHOT.
+# Renovate updates the versions here (renovate.json). Build it with
+# scripts/bootc/build-image, which passes the `scripts` context. That one has
+# apt-install, which has the date of Debian's packages.
 
-# slim is Debian without docs, man pages and translations. Its dpkg settings
-# (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is installed here,
-# and in images built FROM this one. Copyright files stay.
-ARG DEBIAN
-# The compiler comes from this one, and the certificates for the downloads of
-# packages: Debian's image has none.
-ARG RUST
 # Where the compiled bootc comes from: the stage below, or an image that an
 # earlier build made of it (scripts/bootc/test-sealed).
 ARG BOOTC_FROM=builder
@@ -21,13 +14,19 @@ ARG BOOTC_FROM=builder
 # initramfs. Sealing builds its own, and hosts would download both.
 ARG VARIANT=bootable
 
-FROM ${RUST} AS rust
+# The compiler comes from this one, and the certificates for the downloads of
+# packages: Debian's image has none.
+FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS rust
 
-FROM ${DEBIAN} AS compile
+# slim is Debian without docs, man pages and translations. Its dpkg settings
+# (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is installed here,
+# and in images built FROM this one. Copyright files stay.
+FROM docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c AS debian
+
+FROM debian AS compile
 # The build has no terminal: debconf uses its noninteractive frontend instead
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
-ARG SNAPSHOT
 RUN --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
     --mount=type=bind,from=scripts,target=/run/scripts \
     /run/scripts/apt-install --no-install-recommends \
@@ -37,23 +36,25 @@ COPY --from=rust /usr/local/cargo/ /usr/local/cargo/
 COPY --from=rust /usr/local/rustup/ /usr/local/rustup/
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 # cargo-auditable adds the list of crates to the programs that it compiles, so that
-# the SBOM has them.
-ARG AUDITABLE_VERSION
-ARG AUDITABLE_SHA256_AMD64
-ARG AUDITABLE_SHA256_ARM64
+# the SBOM has them. Each checksum has its own copy of the version, because
+# Renovate updates them one by one.
+ARG AUDITABLE_VERSION_AMD64=v0.7.8
+ARG AUDITABLE_SHA256_AMD64=b45933cd4e6ad7be0b70bf62de81efd7ff33c6d254bfba059137aa0a6a9b6783
+ARG AUDITABLE_VERSION_ARM64=v0.7.8
+ARG AUDITABLE_SHA256_ARM64=a5c316bafde3585b85c55c568dbb9153f144f7dbbaa6c663c2a9037e3df66fe9
 RUN case $(uname -m) in \
-        x86_64) sum=$AUDITABLE_SHA256_AMD64 ;; \
-        aarch64) sum=$AUDITABLE_SHA256_ARM64 ;; \
+        x86_64) version=$AUDITABLE_VERSION_AMD64 sum=$AUDITABLE_SHA256_AMD64 ;; \
+        aarch64) version=$AUDITABLE_VERSION_ARM64 sum=$AUDITABLE_SHA256_ARM64 ;; \
     esac && \
     name=cargo-auditable-$(uname -m)-unknown-linux-gnu && \
     curl -fsSL -o /tmp/auditable.tar.xz \
-        "https://github.com/rust-secure-code/cargo-auditable/releases/download/$AUDITABLE_VERSION/$name.tar.xz" && \
+        "https://github.com/rust-secure-code/cargo-auditable/releases/download/$version/$name.tar.xz" && \
     echo "$sum  /tmp/auditable.tar.xz" | sha256sum -c - && \
     tar -xJf /tmp/auditable.tar.xz -C /tmp && \
     install "/tmp/$name/cargo-auditable" /usr/local/cargo/bin/
 # The tag can move, the commit can't.
-ARG BOOTC_VERSION
-ARG BOOTC_COMMIT
+ARG BOOTC_VERSION=v1.17.7
+ARG BOOTC_COMMIT=27de8cf007d639078b806018288026ddb8175476
 RUN git clone -q --depth 1 --branch "$BOOTC_VERSION" https://github.com/bootc-dev/bootc /src && \
     test "$(git -C /src rev-parse HEAD)" = "$BOOTC_COMMIT"
 WORKDIR /src
@@ -69,10 +70,9 @@ COPY --from=compile /output/ /
 
 FROM ${BOOTC_FROM} AS bootc
 
-FROM ${DEBIAN} AS no-initramfs
+FROM debian AS no-initramfs
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
-ARG SNAPSHOT
 COPY --from=bootc / /
 # Before the first install: apt doesn't install recommended packages, and dpkg
 # leaves out podman's test helper.

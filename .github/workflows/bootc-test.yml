@@ -16,7 +16,6 @@ on:
       - images/blog/**
       - examples/sealed-demo/**
       - sealing/**
-      - pins/**
       - scripts/blog/**
       - scripts/bootc/apt-install
       - scripts/bootc/build-image
@@ -33,7 +32,6 @@ on:
       - images/blog/**
       - examples/sealed-demo/**
       - sealing/**
-      - pins/**
       - scripts/blog/**
       - scripts/bootc/apt-install
       - scripts/bootc/build-image
@@ -94,13 +92,13 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
 
-      # A new key, so a new build, when a pin changes, the script that installs the
-      # packages, or the Containerfile up to the end of the compile stage.
+      # A new key, so a new build, when the Containerfile changes up to the end of
+      # the compile stage, or the script that installs the packages, which has their date.
       - name: Work out the cache key
         id: key
         run: |
           hash=$({ sed '/^FROM scratch AS builder$/q' images/base/Containerfile
-              cat pins/*.json scripts/bootc/apt-install scripts/bootc/build-image; } | sha256sum | cut -c1-16)
+              cat scripts/bootc/apt-install scripts/bootc/build-image; } | sha256sum | cut -c1-16)
           echo "key=bootc-${{ matrix.arch }}-$hash" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
