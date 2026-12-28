@@ -10,7 +10,7 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 
 ## The website
 
-The website ships as a disk image, signed with its own key: an erofs partition with the files, its dm-verity hashes, and a signature of their root hash. `scripts/blog/site-image` builds one. The image puts the key's certificate, `site-signing.crt`, in `/usr/lib/verity.d`. The key itself is a secret of fcuny.net's CI, which builds, signs and uploads the site to the `fcuny-blog-site` bucket. The test replaces the certificate with a throwaway one.
+The website ships as a disk image, signed with its own key: an erofs partition with the files, its dm-verity hashes, and a signature of their root hash. `site-image pack` ([`cmd/site-image`](../../cmd/site-image/main.go)) builds one. The image puts the key's certificate, `site-signing.crt`, in `/usr/lib/verity.d`. The key itself is a secret of fcuny.net's CI, which builds, signs and uploads the site to the `fcuny-blog-site` bucket. The test replaces the certificate with a throwaway one.
 
 - **Download:** `site-update.timer` runs `site-update.service` every five minutes. It calls `systemd-sysupdate`, which downloads the newest `site_VERSION.raw` listed in the bucket's `SHA256SUMS` into `/var/lib/blog/site` (`sysupdate.site.d/10-site.transfer`).
 - **Check:** `site-update` mounts the new image with an image policy that requires a signature. If systemd refuses it, the image is deleted and Caddy keeps the one it has.

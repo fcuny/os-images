@@ -17,15 +17,15 @@ on:
       - images/base/**
       - images/blog/**
       - sealing/**
-      - scripts/blog/**
-      - scripts/bootc/build-image
-      - scripts/bootc/install-disk
-      - scripts/bootc/sbom
-      - scripts/bootc/seal
+      - cmd/image/**
+      - cmd/site-image/**
+      - internal/**
+      - scripts/blog/test-server/**
       - scripts/bootc/test-sealed
       - go.mod
       - .github/workflows/bootc-test.yml
       - '!**/README.md'
+      - '!**/*_test.go'
   push:
     branches: [main]
     paths:
@@ -33,15 +33,15 @@ on:
       - images/base/**
       - images/blog/**
       - sealing/**
-      - scripts/blog/**
-      - scripts/bootc/build-image
-      - scripts/bootc/install-disk
-      - scripts/bootc/sbom
-      - scripts/bootc/seal
+      - cmd/image/**
+      - cmd/site-image/**
+      - internal/**
+      - scripts/blog/test-server/**
       - scripts/bootc/test-sealed
       - go.mod
       - .github/workflows/bootc-test.yml
       - '!**/README.md'
+      - '!**/*_test.go'
   workflow_dispatch:
   workflow_call:
 
@@ -82,6 +82,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the image command
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+
       - name: Install qemu, the firmware and a software TPM
         if: matrix.name == 'blog'
         run: |
@@ -89,12 +98,12 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
 
       # A new key, so a new build, when the Containerfile changes up to the end of
-      # the compile stage, or where Debian's packages come from, which has their date.
+      # the compile stage, where Debian's packages come from, which has their date, or how podman builds it.
       - name: Work out the cache key
         id: key
         run: |
           hash=$({ sed '/^FROM scratch AS builder$/q' images/base/Containerfile
-              cat images/apt/* scripts/bootc/build-image; } | sha256sum | cut -c1-16)
+              cat images/apt/* cmd/image/build.go; } | sha256sum | cut -c1-16)
           echo "key=bootc-${{ matrix.arch }}-$hash" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -111,14 +120,14 @@ jobs:
           if [ "$CACHED" = true ]; then
               sudo podman load -q -i "$TAR"
           else
-              sudo scripts/bootc/build-image images/base "$BOOTC_FROM" --target builder
+              sudo "$RUNNER_TEMP/bin/image" build images/base "$BOOTC_FROM" --target builder
               sudo podman save -q --format oci-archive -o "$TAR" "$BOOTC_FROM"
               sudo chmod a+r "$TAR"
           fi
 
       - name: Build the bootc image
         if: matrix.name == 'base'
-        run: sudo scripts/bootc/build-image images/base localhost/base --build-arg BOOTC_FROM="$BOOTC_FROM"
+        run: sudo "$RUNNER_TEMP/bin/image" build images/base localhost/base --build-arg BOOTC_FROM="$BOOTC_FROM"
 
       - name: Test
         if: matrix.name == 'blog'

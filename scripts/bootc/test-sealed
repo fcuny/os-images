@@ -22,12 +22,14 @@
 #
 # OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 #
-# Compiling bootc takes most of the time. BOOTC_FROM names an image that already has the result (build-image
+# Compiling bootc takes most of the time. BOOTC_FROM names an image that already has the result (image build
 # images/base IMAGE --target builder), which the workflow caches. The caller decides when it's too old.
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $0 OUT" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"; out=$(cd "$1" && pwd)
+# The image command looks for the repository there.
+cd "$root"
 work=$(mktemp -d)
 # The test builds from a copy of the repository, with its own keys in it.
 repo=$work/repo
@@ -48,6 +50,11 @@ cleanup() {
 trap cleanup EXIT
 step() { printf '\n== %s (%ds)\n' "$1" "$SECONDS"; }
 fail() { echo "FAILED: $1" >&2; [ ! -f "$console" ] || tail -60 "$console" >&2; exit 1; }
+
+step "Building the commands"
+# Without cgo, they also run in the container that packs the sites.
+CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -buildvcs=false -o "$work/bin/" ./cmd/image ./cmd/site-image ||
+    fail "building the commands"
 
 step "Making throwaway keys"
 cp -R "$root" "$repo"
@@ -73,7 +80,7 @@ done
 for key in site cheeseboard cpuids; do cp "$work/$key-signing.crt" "$image_dir/"; done
 mkdir -p "$work/sites/unsigned.d"
 for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
-cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
+cp "$root"/cmd/site-image/site.repart.d/[12]* "$work/sites/unsigned.d/"
 # Stand-ins for the website's server, in images with the directories that systemd mounts over. The
 # broken one is an empty file.
 for n in 2 4 5; do
@@ -99,27 +106,27 @@ static_site cheeseboard-5 cheeseboard 1
 ln -s /etc/passwd "$work/static/cheeseboard-4/cheeseboard/link"
 static_site cpuids-1 cpuids 1
 # The container has no certificates: apt takes the host's.
-podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/images/apt:/run/apt:ro" -v "$work:/w" \
+podman run --rm -v "$work/bin/site-image:/usr/local/bin/site-image:ro" -v "$root/images/apt:/run/apt:ro" -v "$work:/w" \
     -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro -e APT_CONFIG=/run/apt/mounted-ca.conf \
     docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
     set -e
     apt-get update -q
     apt-get install -y -q --no-install-recommends systemd-repart erofs-utils libcryptsetup12
     cd /w/sites
-    /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
+    site-image pack 1 /w/site-signing.key /w/site-signing.crt site-1.raw
     systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \
         --root=2 site-2.raw >/dev/null
-    /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
-    /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw
+    site-image pack 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
+    site-image pack 4 /w/site-signing.key /w/site-signing.crt site-4.raw
     cd /w/servers
-    /s/site-image 2 /w/site-signing.key /w/site-signing.crt server-2.raw
-    /s/site-image 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
-    /s/site-image 5 /w/site-signing.key /w/site-signing.crt server-5.raw
-    /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw
+    site-image pack 2 /w/site-signing.key /w/site-signing.crt server-2.raw
+    site-image pack 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
+    site-image pack 5 /w/site-signing.key /w/site-signing.crt server-5.raw
+    site-image pack 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw
     cd /w/static
     for site in *; do
         case $site in cheeseboard-2) key=wrong;; cheeseboard-3) key=cpuids;; *) key=${site%-*};; esac
-        /s/site-image "$site" "/w/$key-signing.key" "/w/$key-signing.crt" "$site.raw"
+        site-image pack "$site" "/w/$key-signing.key" "/w/$key-signing.crt" "$site.raw"
     done' > "$out/sites.log" 2>&1 ||
     { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
 # What the VM downloads from: a stand-in for the bucket, on the host.
@@ -147,23 +154,23 @@ caddy_options=$(printf '[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\
 # The image that boots by itself isn't booted here. This checks that it builds and passes bootc's lints.
 step "Building the base, with and without its initramfs"
 for variant in no-initramfs bootable; do
-    "$root/scripts/bootc/build-image" "$root/images/base" "localhost/base-$variant" --build-arg VARIANT="$variant" \
+    "$work/bin/image" build "$root/images/base" "localhost/base-$variant" --build-arg VARIANT="$variant" \
         --build-arg BOOTC_FROM="${BOOTC_FROM:-builder}" > "$out/build-base-$variant.log" 2>&1 ||
         { tail -40 "$out/build-base-$variant.log" >&2; fail "building the base"; }
 done
 
 build() { # VERSION
     step "Building version $1"
-    "$root/scripts/bootc/build-image" "$image_dir" "$image-unsealed:v$1" --build-arg BASE=localhost/base-no-initramfs \
+    "$work/bin/image" build "$image_dir" "$image-unsealed:v$1" --build-arg BASE=localhost/base-no-initramfs \
         --build-arg IMAGE_VERSION="$1" > "$out/build-v$1.log" 2>&1 || { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
     step "Sealing version $1"
-    "$root/scripts/bootc/seal" "$image-unsealed:v$1" "$image_dir" "$image:v$1" "$work/ours.key" "$work/pcr.key" \
+    "$work/bin/image" seal "$image-unsealed:v$1" "$image_dir" "$image:v$1" "$work/ours.key" "$work/pcr.key" \
         > "$out/seal-v$1.log" 2>&1 || { tail -40 "$out/seal-v$1.log" >&2; fail "sealing version $1"; }
 }
 
 build 1
 step "Writing the SBOM of version 1"
-"$root/scripts/bootc/sbom" "$image:v1" > "$out/sbom.spdx.json" 2> "$out/sbom.log" ||
+"$work/bin/image" sbom "$image:v1" > "$out/sbom.spdx.json" 2> "$out/sbom.log" ||
     { tail -40 "$out/sbom.log" >&2; fail "writing the SBOM"; }
 # A package of Debian, and a crate in the compiled bootc.
 for package in systemd bootc-lib; do
@@ -171,7 +178,7 @@ for package in systemd bootc-lib; do
         "$out/sbom.spdx.json" > /dev/null || fail "the SBOM doesn't have $package"
 done
 step "Installing version 1"
-"$root/scripts/bootc/install-disk" "$image:v1" "$target" "$out/disk.raw" \
+"$work/bin/image" install "$image:v1" "$target" "$out/disk.raw" \
     > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }
 
 

@@ -58,6 +58,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the image command
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+
       - name: Install podman
         run: |
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
@@ -66,8 +75,8 @@ jobs:
       # Before the keys are on this machine: this runs code that it downloads.
       - name: Build
         run: |
-          scripts/bootc/build-image images/base localhost/base --build-arg VARIANT=no-initramfs
-          scripts/bootc/build-image images/blog localhost/unsealed --build-arg BASE=localhost/base \
+          "$RUNNER_TEMP/bin/image" build images/base localhost/base --build-arg VARIANT=no-initramfs
+          "$RUNNER_TEMP/bin/image" build images/blog localhost/unsealed --build-arg BASE=localhost/base \
               --build-arg IMAGE_VERSION="$VERSION"
 
       # The keys go to the build as secrets, which no image layer keeps,
@@ -81,7 +90,7 @@ jobs:
           trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
           printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
-          scripts/bootc/seal localhost/unsealed images/blog "$IMAGE:v$VERSION-amd64" "$key" "$pcr_key"
+          "$RUNNER_TEMP/bin/image" seal localhost/unsealed images/blog "$IMAGE:v$VERSION-amd64" "$key" "$pcr_key"
 
       - name: Push
         env:
@@ -150,11 +159,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the image command
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Install on a disk
         run: |
           sudo podman pull -q "$IMAGE:v$VERSION"
-          sudo scripts/bootc/install-disk "$IMAGE:v$VERSION" "$TARGET:latest" "$RUNNER_TEMP/disk.raw"
+          sudo "$RUNNER_TEMP/bin/image" install "$IMAGE:v$VERSION" "$TARGET:latest" "$RUNNER_TEMP/disk.raw"
           sudo tar --format=oldgnu -Sczf "$RUNNER_TEMP/disk.tar.gz" -C "$RUNNER_TEMP" disk.raw
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

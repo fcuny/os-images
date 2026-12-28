@@ -41,13 +41,23 @@ jobs:
         run: |
           case $VERSION in ''|*[!0-9]*) echo "version must be a whole number: $VERSION" >&2; exit 1;; esac
 
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the image command
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+
       - name: Install podman
         run: |
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
       - name: Build
-        run: scripts/bootc/build-image images/base "$IMAGE:v$VERSION-${{ matrix.arch }}" --build-arg IMAGE_VERSION="$VERSION"
+        run: |
+          "$RUNNER_TEMP/bin/image" build images/base "$IMAGE:v$VERSION-${{ matrix.arch }}" --build-arg IMAGE_VERSION="$VERSION"
 
       - name: Push
         env:

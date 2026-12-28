@@ -2,7 +2,7 @@
 
 `sealing/Containerfile` seals a [bootc image](../images/base/README.md), following [bootc-sealed-images(7)](https://github.com/bootc-dev/bootc/blob/v1.17.5/docs/src/building/bootc-sealed-images.7.md). One UKI holds the kernel, the initramfs and a command line with the composefs digest of the image. The initramfs mounts the root only if its EROFS image has that digest, and fs-verity checks every file as it's read. The UKI and systemd-boot are signed, so a machine whose firmware trusts only that key boots this image and nothing else.
 
-`scripts/bootc/build-image` makes the image to seal, and `scripts/bootc/seal` seals it. The directory of the image, [`images/blog`](../images/blog/README.md), holds the public halves of its two keys: `secureboot.crt`, for what the firmware boots, and `pcr-signing.pem`, for the boot measurements that unlock `/var`.
+`image build` makes the image to seal, and `image seal` seals it ([`cmd/image`](../cmd/image/main.go)). The directory of the image, [`images/blog`](../images/blog/README.md), holds the public halves of its two keys: `secureboot.crt`, for what the firmware boots, and `pcr-signing.pem`, for the boot measurements that unlock `/var`.
 
 The digest covers the image, not the host's state, so a sealed image keeps no state it doesn't check:
 
