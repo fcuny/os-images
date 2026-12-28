@@ -1,22 +1,21 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# test-sealed DIR OUT: build the bootc image and the image in DIR on top of it, seal it with throwaway keys,
-# install it on a disk, and boot it in qemu with Secure Boot and a TPM. DIR is examples/sealed-demo or
-# images/blog. Runs as root on Linux, with podman and jq (see .github/workflows/bootc-test.yml).
+# test-sealed OUT: build the bootc image and the blog image (images/blog) on top of it, seal it with throwaway
+# keys, install it on a disk, and boot it in qemu with Secure Boot and a TPM. Runs as root on Linux, on an
+# amd64 machine with KVM, with podman and jq (see .github/workflows/bootc-test.yml).
 #
 # The VM looks like an e2-micro: 1 GB of memory, a virtio-scsi disk. The test checks that
 # - Secure Boot is on with our key, /var is encrypted, and no unit failed
-# - the image does its job (check_sealed-demo, check_blog)
-# - /var unlocks again after a reboot, and after an update to a new image (for the blog, through its own
-#   os-update.service, which reboots only when there is an update)
+# - the image does its job (check_blog)
+# - /var unlocks again after a reboot, and after an update to a new image, through the image's own
+#   os-update.service, which reboots only when there is an update
 # - firmware that trusts another key refuses to boot the disk
-# - for the blog: the VM downloads the website, takes only images signed with its key, and swaps them in
+# - the VM downloads the website, takes only images signed with its key, and swaps them in
 #   while Caddy keeps answering
-# - for the blog: the website's server runs confined, from an image with the right signature and version. A
+# - the website's server runs confined, from an image with the right signature and version. A
 #   broken one is rolled back, and Caddy serves the static site when the server is down
-# On arm64, CI has no KVM: it stops after the install, which checks the UKI's digest against the image.
 #
-# The blog image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
+# The image has no sshd, so the test doesn't log in. qemu passes systemd a unit as a credential in the
 # firmware's tables, which runs the test's commands from a virtio port. The image has nothing for the test in
 # it. Only whoever runs the VM can do this, and they already control the machine; on another machine than its
 # own, the disk's /var stays locked.
@@ -26,19 +25,17 @@
 # Compiling bootc takes most of the time. BOOTC_FROM names an image that already has the result (build-image
 # images/base IMAGE --target builder), which the workflow caches. The caller decides when it's too old.
 set -euo pipefail
-[ $# -eq 2 ] || { echo "usage: $0 DIR OUT" >&2; exit 2; }
-name=$(basename "$1")
-case $name in sealed-demo|blog) ;; *) echo "no checks for $name" >&2; exit 2;; esac
+[ $# -eq 1 ] || { echo "usage: $0 OUT" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
-mkdir -p "$2"; out=$(cd "$2" && pwd)
+mkdir -p "$1"; out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 # The test builds from a copy of the repository, with its own keys in it.
 repo=$work/repo
-image_dir=$repo/$(realpath --relative-to="$root" "$1")
-ssh_port=2222 http_port=8080 https_port=8443
-image=localhost/$name
+image_dir=$repo/images/blog
+http_port=8080 https_port=8443
+image=localhost/blog
 # 10.0.2.2 is the host, as the VM sees it through qemu's user network.
-target=10.0.2.2:5000/$name:latest
+target=10.0.2.2:5000/blog:latest
 
 qemu_pid='' swtpm_pid='' console='' bucket_pid=''
 cleanup() {
@@ -62,98 +59,89 @@ cp "$work/ours.crt" "$image_dir/secureboot.crt"
 cp "$work/ours.crt" "$out/secureboot.crt"
 openssl genrsa -out "$work/pcr.key" 2048 2>/dev/null
 openssl rsa -in "$work/pcr.key" -pubout -out "$image_dir/pcr-signing.pem" 2>/dev/null
-if [ "$name" = sealed-demo ]; then
-    ssh-keygen -q -t ed25519 -N '' -f "$work/ca"
-    ssh-keygen -q -t ed25519 -N '' -f "$work/id"
-    ssh-keygen -q -s "$work/ca" -I test -n root "$work/id.pub"
-    # Next to the demo's CA: the disk still accepts the demo's certificates, for a test on GCE.
-    cat "$work/ca.pub" >> "$image_dir/rootfs/usr/share/demo/ssh-user-ca.pub"
-fi
 # The test's registry, which serves updates over plain HTTP.
 mkdir -p "$image_dir/rootfs/etc/containers/registries.conf.d"
 printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "${target%%/*}" \
     > "$image_dir/rootfs/etc/containers/registries.conf.d/50-test-registry.conf"
-if [ "$name" = blog ]; then
-    # The site key, whose certificate the image trusts, and one it doesn't. Sites 1 and 4 are signed
-    # with the first, 2 isn't signed at all, and 3 is signed with the other.
-    for key in site cheeseboard cpuids wrong; do
-        openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
-            -keyout "$work/$key-signing.key" -out "$work/$key-signing.crt" 2>/dev/null
-    done
-    # Over the real ones.
-    for key in site cheeseboard cpuids; do cp "$work/$key-signing.crt" "$image_dir/"; done
-    mkdir -p "$work/sites/unsigned.d"
-    for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
-    cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
-    # Stand-ins for the website's server, in images with the directories that systemd mounts over. The
-    # broken one is an empty file.
-    for n in 2 4 5; do
-        mkdir -p "$work/servers/$n"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
-        printf 'IMAGE_ID=blog-server\nIMAGE_VERSION=%s\n' "$n" > "$work/servers/$n/usr/lib/os-release"
-        CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags "-X main.version=$n" \
-            -o "$work/servers/$n/usr/bin/site" "$root/scripts/blog/test-server/main.go" ||
-            fail "building the test server"
-    done
-    : > "$work/servers/4/usr/bin/site"
-    # The static sites with their own images, as SITE-VERSION. Each cheeseboard but 1 and 6 has one thing
-    # wrong: 2 is signed with a key that the image doesn't trust, 3 is cpuids under another name, 4 has a
-    # link, and 5 says it's an older version.
-    static_site() { # DIR ID VERSION
-        mkdir -p "$work/static/$1/$2/days"
-        printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' "$2" "$3" > "$work/static/$1/image-release"
-        echo "<p>$1</p>" > "$work/static/$1/$2/index.html"
-        echo "<p>$1 days</p>" > "$work/static/$1/$2/days/index.html"
-    }
-    for n in 1 2 4 6; do static_site "cheeseboard-$n" cheeseboard "$n"; done
-    static_site cheeseboard-3 cpuids 3
-    static_site cheeseboard-5 cheeseboard 1
-    ln -s /etc/passwd "$work/static/cheeseboard-4/cheeseboard/link"
-    static_site cpuids-1 cpuids 1
-    # The container has no certificates: apt-install takes the host's.
-    podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
-        -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
-        docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
-        set -e
-        /apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
-        cd /w/sites
-        /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
-        systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \
-            --root=2 site-2.raw >/dev/null
-        /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
-        /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw
-        cd /w/servers
-        /s/site-image 2 /w/site-signing.key /w/site-signing.crt server-2.raw
-        /s/site-image 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
-        /s/site-image 5 /w/site-signing.key /w/site-signing.crt server-5.raw
-        /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw
-        cd /w/static
-        for site in *; do
-            case $site in cheeseboard-2) key=wrong;; cheeseboard-3) key=cpuids;; *) key=${site%-*};; esac
-            /s/site-image "$site" "/w/$key-signing.key" "/w/$key-signing.crt" "$site.raw"
-        done' > "$out/sites.log" 2>&1 ||
-        { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
-    # What the VM downloads from: a stand-in for the bucket, on the host.
-    mkdir -p "$work/bucket"/{server,cheeseboard,cpuids}
-    touch "$work/bucket"/{,server/,cheeseboard/,cpuids/}SHA256SUMS
-    python3 -m http.server -b 127.0.0.1 -d "$work/bucket" 9000 > "$out/bucket.log" 2>&1 &
-    bucket_pid=$!
-    # The image's transfers, pointed at it. tmpfiles writes them to /run at boot, where they win over /usr/lib.
-    transfer() { # FILE: the tmpfiles line for it
-        printf 'f+ /run/%s 0644 root root - %s\n' "$1" "$(sed 's#^Path=https://[^/]*/[^/]*/#Path=http://10.0.2.2:9000/#' \
-            "$image_dir/rootfs/usr/lib/$1" | grep -v '^#' | sed -z 's/\n/\\n/g')"
-    }
-    site_transfer=$({ transfer sysupdate.site.d/10-site.transfer
-        transfer sysupdate.server.d/10-server.transfer
-        transfer sysupdate.cheeseboard.d/10-cheeseboard.transfer
-        transfer sysupdate.cpuids.d/10-cpuids.transfer; } | base64 -w0)
-    # Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
-    # which would check the real machine and fail.
-    # The line has every name of the site, separated by commas.
-    read -ra site_names < <(sed -n 's/^\([a-z0-9., -]*\) {$/\1/p' "$image_dir/rootfs/etc/caddy/Caddyfile" | tr -d ,)
-    [ ${#site_names[@]} -gt 0 ] || fail "no site name in the Caddyfile"
-    site_name=${site_names[0]}
-    caddy_options=$(printf '[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n' | base64 -w0)
-fi
+# The site key, whose certificate the image trusts, and one it doesn't. Sites 1 and 4 are signed
+# with the first, 2 isn't signed at all, and 3 is signed with the other.
+for key in site cheeseboard cpuids wrong; do
+    openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
+        -keyout "$work/$key-signing.key" -out "$work/$key-signing.crt" 2>/dev/null
+done
+# Over the real ones.
+for key in site cheeseboard cpuids; do cp "$work/$key-signing.crt" "$image_dir/"; done
+mkdir -p "$work/sites/unsigned.d"
+for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
+cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
+# Stand-ins for the website's server, in images with the directories that systemd mounts over. The
+# broken one is an empty file.
+for n in 2 4 5; do
+    mkdir -p "$work/servers/$n"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
+    printf 'IMAGE_ID=blog-server\nIMAGE_VERSION=%s\n' "$n" > "$work/servers/$n/usr/lib/os-release"
+    CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags "-X main.version=$n" \
+        -o "$work/servers/$n/usr/bin/site" "$root/scripts/blog/test-server/main.go" ||
+        fail "building the test server"
+done
+: > "$work/servers/4/usr/bin/site"
+# The static sites with their own images, as SITE-VERSION. Each cheeseboard but 1 and 6 has one thing
+# wrong: 2 is signed with a key that the image doesn't trust, 3 is cpuids under another name, 4 has a
+# link, and 5 says it's an older version.
+static_site() { # DIR ID VERSION
+    mkdir -p "$work/static/$1/$2/days"
+    printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' "$2" "$3" > "$work/static/$1/image-release"
+    echo "<p>$1</p>" > "$work/static/$1/$2/index.html"
+    echo "<p>$1 days</p>" > "$work/static/$1/$2/days/index.html"
+}
+for n in 1 2 4 6; do static_site "cheeseboard-$n" cheeseboard "$n"; done
+static_site cheeseboard-3 cpuids 3
+static_site cheeseboard-5 cheeseboard 1
+ln -s /etc/passwd "$work/static/cheeseboard-4/cheeseboard/link"
+static_site cpuids-1 cpuids 1
+# The container has no certificates: apt-install takes the host's.
+podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
+    -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
+    docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
+    set -e
+    /apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
+    cd /w/sites
+    /s/site-image 1 /w/site-signing.key /w/site-signing.crt site-1.raw
+    systemd-repart --no-pager --empty=create --size=auto --dry-run=no --definitions=unsigned.d \
+        --root=2 site-2.raw >/dev/null
+    /s/site-image 3 /w/wrong-signing.key /w/wrong-signing.crt site-3.raw
+    /s/site-image 4 /w/site-signing.key /w/site-signing.crt site-4.raw
+    cd /w/servers
+    /s/site-image 2 /w/site-signing.key /w/site-signing.crt server-2.raw
+    /s/site-image 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
+    /s/site-image 5 /w/site-signing.key /w/site-signing.crt server-5.raw
+    /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw
+    cd /w/static
+    for site in *; do
+        case $site in cheeseboard-2) key=wrong;; cheeseboard-3) key=cpuids;; *) key=${site%-*};; esac
+        /s/site-image "$site" "/w/$key-signing.key" "/w/$key-signing.crt" "$site.raw"
+    done' > "$out/sites.log" 2>&1 ||
+    { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
+# What the VM downloads from: a stand-in for the bucket, on the host.
+mkdir -p "$work/bucket"/{server,cheeseboard,cpuids}
+touch "$work/bucket"/{,server/,cheeseboard/,cpuids/}SHA256SUMS
+python3 -m http.server -b 127.0.0.1 -d "$work/bucket" 9000 > "$out/bucket.log" 2>&1 &
+bucket_pid=$!
+# The image's transfers, pointed at it. tmpfiles writes them to /run at boot, where they win over /usr/lib.
+transfer() { # FILE: the tmpfiles line for it
+    printf 'f+ /run/%s 0644 root root - %s\n' "$1" "$(sed 's#^Path=https://[^/]*/[^/]*/#Path=http://10.0.2.2:9000/#' \
+        "$image_dir/rootfs/usr/lib/$1" | grep -v '^#' | sed -z 's/\n/\\n/g')"
+}
+site_transfer=$({ transfer sysupdate.site.d/10-site.transfer
+    transfer sysupdate.server.d/10-server.transfer
+    transfer sysupdate.cheeseboard.d/10-cheeseboard.transfer
+    transfer sysupdate.cpuids.d/10-cpuids.transfer; } | base64 -w0)
+# Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
+# which would check the real machine and fail.
+# The line has every name of the site, separated by commas.
+read -ra site_names < <(sed -n 's/^\([a-z0-9., -]*\) {$/\1/p' "$image_dir/rootfs/etc/caddy/Caddyfile" | tr -d ,)
+[ ${#site_names[@]} -gt 0 ] || fail "no site name in the Caddyfile"
+site_name=${site_names[0]}
+caddy_options=$(printf '[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n' | base64 -w0)
 
 # The image that boots by itself isn't booted here. This checks that it builds and passes bootc's lints.
 step "Building the base, with and without its initramfs"
@@ -185,18 +173,14 @@ step "Installing version 1"
 "$root/scripts/bootc/install-disk" "$image:v1" "$target" "$out/disk.raw" \
     > "$out/install.log" 2>&1 || { tail -40 "$out/install.log" >&2; fail "bootc install"; }
 
-if [ "$(uname -m)" != x86_64 ]; then
-    step "Installed. No KVM for this architecture in CI, so no boot"
-    exit 0
-fi
 
 build 2
 step "Publishing version 2"
 podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
-podman push -q --tls-verify=false "$image:v2" "localhost:5000/$name:latest"
+podman push -q --tls-verify=false "$image:v2" "localhost:5000/blog:latest"
 echo "Compressed layers, in MiB:"
 skopeo inspect --tls-verify=false --format '{{range .LayersData}}{{println .Size}}{{end}}' \
-    "docker://localhost:5000/$name:latest" |
+    "docker://localhost:5000/blog:latest" |
     awk 'NF { printf "%.1f ", $1 / 1048576; total += $1 } END { printf "\ntotal %.1f\n", total / 1048576 }'
 
 # The first boot makes /var in the space past the image's 10G.
@@ -241,13 +225,13 @@ start_vm() { # KEY: boot with firmware that trusts ours or other
         -drive if=pflash,format=raw,unit=1,file="$work/$1.fd" \
         -chardev socket,id=tpm,path="$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
         -device virtio-scsi-pci -drive if=none,id=hd,format=raw,file="$work/disk.raw" -device scsi-hd,drive=hd \
-        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443 \
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443 \
         -device virtio-rng-pci -device virtio-serial-pci \
         -chardev pipe,id=test,path="$work/vm" -device virtserialport,chardev=test,name=test \
         -smbios type=11,value=io.systemd.credential.binary:systemd.extra-unit.test-shell.service="$test_unit" \
         -smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target="$wants_test" \
-        ${site_transfer:+-smbios type=11,value=io.systemd.credential.binary:tmpfiles.extra="$site_transfer"} \
-        ${caddy_options:+-smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.caddy.service="$caddy_options"} \
+        -smbios type=11,value=io.systemd.credential.binary:tmpfiles.extra="$site_transfer" \
+        -smbios type=11,value=io.systemd.credential.binary:systemd.unit-dropin.caddy.service="$caddy_options" \
         -uuid "$guid" -display none -serial file:"$console" &
     qemu_pid=$!
 }
@@ -287,14 +271,9 @@ check() { # VERSION
     [ "$(vm 'findmnt -no SOURCE /var')" = /dev/mapper/var ] || fail "/var isn't the encrypted volume"
     failed=$(vm 'systemctl --failed --plain --no-legend')
     [ -z "$failed" ] || { vm 'journalctl -b -p warning --no-pager | tail -60' >&2; fail "failed units: $failed"; }
-    "check_$name" "$1"
+    check_blog "$1"
     vm 'journalctl -b -p warning --no-pager -o short-monotonic' >> "$out/journal.log"
     vm 'systemd-analyze time | head -1; free -m'
-}
-check_sealed-demo() { # VERSION
-    [ "$(vm 'cat /usr/lib/demo-version')" = "$1" ] || fail "not running version $1"
-    [ "$(ssh -q -i "$work/id" -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=10 root@127.0.0.1 id -u)" = 0 ] || fail "can't log in with a certificate from the CA"
 }
 expected_page=$image_dir/rootfs/usr/share/blog/index.html
 page() { # [NAME]: the site's page, over HTTPS, from Caddy's own certificate authority
@@ -350,165 +329,154 @@ update_site() {
 serves() { # SITE
     page | cmp -s - "$work/sites/$1/index.html"
 }
-if [ "$name" = blog ]; then
-    step "Updating the website"
-    publish 1 1
-    update_site
-    serves 1 || fail "Caddy doesn't serve the site it downloaded"
-    cmp -s <(vm 'cat /usr/share/blog/index.html') "$expected_page" || fail "the site isn't Caddy's alone"
-    publish 2 2
-    publish 3 3
-    update_site
-    serves 1 || fail "Caddy serves a site that isn't signed with the site key"
-    [ "$(vm 'cd /var/lib/blog/site && echo site_*')" = site_1.raw ] || fail "refused sites weren't deleted"
-    # Caddy keeps answering while the site changes under it.
-    rm -f "$work/stop"
-    while [ ! -e "$work/stop" ]; do
-        page > /dev/null && echo ok || echo failed
-    done > "$work/load.log" &
-    load_pid=$!
-    publish 4 4
-    update_site
-    sleep 1; touch "$work/stop"; wait "$load_pid"
-    echo "During the swap: $(grep -c ok "$work/load.log") answers, $(grep -c failed "$work/load.log") failures"
-    ! grep -q failed "$work/load.log" || fail "requests failed while the site changed"
-    serves 4 || fail "Caddy doesn't serve the newest site"
-    expected_page=$work/sites/4/index.html
+step "Updating the website"
+publish 1 1
+update_site
+serves 1 || fail "Caddy doesn't serve the site it downloaded"
+cmp -s <(vm 'cat /usr/share/blog/index.html') "$expected_page" || fail "the site isn't Caddy's alone"
+publish 2 2
+publish 3 3
+update_site
+serves 1 || fail "Caddy serves a site that isn't signed with the site key"
+[ "$(vm 'cd /var/lib/blog/site && echo site_*')" = site_1.raw ] || fail "refused sites weren't deleted"
+# Caddy keeps answering while the site changes under it.
+rm -f "$work/stop"
+while [ ! -e "$work/stop" ]; do
+    page > /dev/null && echo ok || echo failed
+done > "$work/load.log" &
+load_pid=$!
+publish 4 4
+update_site
+sleep 1; touch "$work/stop"; wait "$load_pid"
+echo "During the swap: $(grep -c ok "$work/load.log") answers, $(grep -c failed "$work/load.log") failures"
+! grep -q failed "$work/load.log" || fail "requests failed while the site changed"
+serves 4 || fail "Caddy doesn't serve the newest site"
+expected_page=$work/sites/4/index.html
 
-    step "Updating the website's server"
-    update_server() { # IMAGE VERSION: put that test image in the bucket as that version, and update
-        cp "$work/servers/server-$1.raw" "$work/bucket/server/server_$2.raw"
-        (cd "$work/bucket/server" && sha256sum "server_$2.raw" > SHA256SUMS)
-        # systemd refuses more than five starts in ten seconds, unless the count is reset.
-        vm 'systemctl reset-failed server-update.service 2>/dev/null; systemctl start server-update.service' || { server_log; fail "server-update.service failed"; }
-    }
-    server_log() { vm 'journalctl -b -u server-update -u blog-server --no-pager | tail -30' >&2; }
-    server_says() { [ "$(page)" = "Server $1" ] || { server_log; fail "$2"; }; }
-    # Only the test updates it: the timer would start a server that the test has stopped.
-    vm 'systemctl stop server-update.timer server-update.service'
-    update_server wrong 1
-    serves 4 || fail "no static site without a server"
-    ! vm 'test -e /var/lib/blog/server/current.raw' || fail "took a server signed with another key"
-    update_server 2 2
-    server_says 2 "the server doesn't answer"
-    confined=$(curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" \
-        "https://$site_name:$https_port/confined")
-    [ "$confined" = yes ] || fail "the server isn't confined: $confined"
-    vm 'systemctl stop blog-server.socket blog-server.service'
-    serves 4 || fail "no static site without the server"
-    status=$(curl -sS -k -o /dev/null -w '%{http_code}' --max-time 10 \
-        --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/missing")
-    [ "$status" = 404 ] || fail "a missing page gives $status without the server"
-    vm 'systemctl start blog-server.socket'
-    update_server 2 3
-    ! vm 'test -e /var/lib/blog/server/server_3.raw' || fail "took an old server under a newer name"
-    update_server broken 4
-    server_says 2 "the previous server isn't back after a broken one"
-    [ "$(vm 'cat /var/lib/blog/server/rejected')" = server_4.raw ] || fail "the broken server isn't rejected"
-    # No request fails while a good server replaces another.
-    rm -f "$work/stop"
-    while [ ! -e "$work/stop" ]; do page || echo failed; done > "$work/load.log" 2>/dev/null &
-    load_pid=$!
-    update_server 5 5
-    sleep 1; touch "$work/stop"; wait "$load_pid"
-    echo "During the restart:"; sort "$work/load.log" | uniq -c
-    ! grep -qv '^Server [25]$' "$work/load.log" || fail "requests failed while the server restarted"
-    server_says 5 "the new server doesn't answer"
-    # The reboot below starts it again.
-    echo "Server 5" > "$work/server-page"
-    expected_page=$work/server-page
+step "Updating the website's server"
+update_server() { # IMAGE VERSION: put that test image in the bucket as that version, and update
+    cp "$work/servers/server-$1.raw" "$work/bucket/server/server_$2.raw"
+    (cd "$work/bucket/server" && sha256sum "server_$2.raw" > SHA256SUMS)
+    # systemd refuses more than five starts in ten seconds, unless the count is reset.
+    vm 'systemctl reset-failed server-update.service 2>/dev/null; systemctl start server-update.service' || { server_log; fail "server-update.service failed"; }
+}
+server_log() { vm 'journalctl -b -u server-update -u blog-server --no-pager | tail -30' >&2; }
+server_says() { [ "$(page)" = "Server $1" ] || { server_log; fail "$2"; }; }
+# Only the test updates it: the timer would start a server that the test has stopped.
+vm 'systemctl stop server-update.timer server-update.service'
+update_server wrong 1
+serves 4 || fail "no static site without a server"
+! vm 'test -e /var/lib/blog/server/current.raw' || fail "took a server signed with another key"
+update_server 2 2
+server_says 2 "the server doesn't answer"
+confined=$(curl -fsS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" \
+    "https://$site_name:$https_port/confined")
+[ "$confined" = yes ] || fail "the server isn't confined: $confined"
+vm 'systemctl stop blog-server.socket blog-server.service'
+serves 4 || fail "no static site without the server"
+status=$(curl -sS -k -o /dev/null -w '%{http_code}' --max-time 10 \
+    --resolve "$site_name:$https_port:127.0.0.1" "https://$site_name:$https_port/missing")
+[ "$status" = 404 ] || fail "a missing page gives $status without the server"
+vm 'systemctl start blog-server.socket'
+update_server 2 3
+! vm 'test -e /var/lib/blog/server/server_3.raw' || fail "took an old server under a newer name"
+update_server broken 4
+server_says 2 "the previous server isn't back after a broken one"
+[ "$(vm 'cat /var/lib/blog/server/rejected')" = server_4.raw ] || fail "the broken server isn't rejected"
+# No request fails while a good server replaces another.
+rm -f "$work/stop"
+while [ ! -e "$work/stop" ]; do page || echo failed; done > "$work/load.log" 2>/dev/null &
+load_pid=$!
+update_server 5 5
+sleep 1; touch "$work/stop"; wait "$load_pid"
+echo "During the restart:"; sort "$work/load.log" | uniq -c
+! grep -qv '^Server [25]$' "$work/load.log" || fail "requests failed while the server restarted"
+server_says 5 "the new server doesn't answer"
+# The reboot below starts it again.
+echo "Server 5" > "$work/server-page"
+expected_page=$work/server-page
 
-    step "Updating the static sites with their own images"
-    update_static() { # SITE VERSION: put that test image in the bucket, and update
-        cp "$work/static/$1-$2.raw" "$work/bucket/$1/$1_$2.raw"
-        (cd "$work/bucket/$1" && sha256sum "$1_$2.raw" > SHA256SUMS)
-        vm "systemctl reset-failed image-update@$1.service 2>/dev/null; systemctl start image-update@$1.service" ||
-            { static_log "$1"; fail "image-update@$1.service failed"; }
-    }
-    static_log() { vm "journalctl -b -u image-update@$1 -u caddy --no-pager | tail -30" >&2; }
-    get() { # PATH [CURL ARGUMENTS]
-        local path=$1; shift
-        curl -sS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" "$@" "https://$site_name:$https_port$path"
-    }
-    answers() { # PATH TEXT
-        local got; got=$(get "$1")
-        [ "$got" = "$2" ] || { static_log "$(cut -d/ -f2 <<< "$1")"; fail "$1 answers '$got', not '$2'"; }
-    }
-    vm 'systemctl is-active -q image-update@cheeseboard.timer image-update@cpuids.timer' ||
-        fail "the static sites' timers aren't active"
-    # Only the test updates them.
-    vm 'systemctl stop image-update@{cheeseboard,cpuids}.{timer,service}'
-    answers /cpuids/ Module   # from the server, before there is an image
-    caddy_pid=$(vm 'systemctl show -P MainPID caddy')
-    update_static cpuids 1
-    update_static cheeseboard 1
-    answers /cpuids/ "<p>cpuids-1</p>"
-    answers "/cpuids/?go-get=1" Module
-    answers /cpuids/internal Module
+step "Updating the static sites with their own images"
+update_static() { # SITE VERSION: put that test image in the bucket, and update
+    cp "$work/static/$1-$2.raw" "$work/bucket/$1/$1_$2.raw"
+    (cd "$work/bucket/$1" && sha256sum "$1_$2.raw" > SHA256SUMS)
+    vm "systemctl reset-failed image-update@$1.service 2>/dev/null; systemctl start image-update@$1.service" ||
+        { static_log "$1"; fail "image-update@$1.service failed"; }
+}
+static_log() { vm "journalctl -b -u image-update@$1 -u caddy --no-pager | tail -30" >&2; }
+get() { # PATH [CURL ARGUMENTS]
+    local path=$1; shift
+    curl -sS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" "$@" "https://$site_name:$https_port$path"
+}
+answers() { # PATH TEXT
+    local got; got=$(get "$1")
+    [ "$got" = "$2" ] || { static_log "$(cut -d/ -f2 <<< "$1")"; fail "$1 answers '$got', not '$2'"; }
+}
+vm 'systemctl is-active -q image-update@cheeseboard.timer image-update@cpuids.timer' ||
+    fail "the static sites' timers aren't active"
+# Only the test updates them.
+vm 'systemctl stop image-update@{cheeseboard,cpuids}.{timer,service}'
+answers /cpuids/ Module   # from the server, before there is an image
+caddy_pid=$(vm 'systemctl show -P MainPID caddy')
+update_static cpuids 1
+update_static cheeseboard 1
+answers /cpuids/ "<p>cpuids-1</p>"
+answers "/cpuids/?go-get=1" Module
+answers /cpuids/internal Module
+answers /cheeseboard/ "<p>cheeseboard-1</p>"
+answers /cheeseboard/days/ "<p>cheeseboard-1 days</p>"
+answers / "Server 5"
+for path in /cheeseboard /cheeseboard/days; do
+    redirect=$(get "$path" -o /dev/null -w '%{http_code} %{redirect_url}')
+    [ "$redirect" = "308 https://$site_name:$https_port$path/" ] || fail "$path gives $redirect"
+done
+for path in /cheeseboard/image-release /image-release /cheeseboard/..%2fimage-release; do
+    [ "$(get "$path" -o /dev/null -w '%{http_code}')" = 404 ] || fail "$path isn't missing"
+done
+get /cheeseboard/ -o /dev/null -D "$work/headers"
+grep -qi '^cache-control: max-age=600' "$work/headers" || fail "no Cache-Control on a static site"
+etag=$(sed -n 's/^etag: \(.*\)\r$/\1/Ip' "$work/headers")
+for n in 2 3 4 5; do
+    update_static cheeseboard "$n"
     answers /cheeseboard/ "<p>cheeseboard-1</p>"
-    answers /cheeseboard/days/ "<p>cheeseboard-1 days</p>"
-    answers / "Server 5"
-    for path in /cheeseboard /cheeseboard/days; do
-        redirect=$(get "$path" -o /dev/null -w '%{http_code} %{redirect_url}')
-        [ "$redirect" = "308 https://$site_name:$https_port$path/" ] || fail "$path gives $redirect"
-    done
-    for path in /cheeseboard/image-release /image-release /cheeseboard/..%2fimage-release; do
-        [ "$(get "$path" -o /dev/null -w '%{http_code}')" = 404 ] || fail "$path isn't missing"
-    done
-    get /cheeseboard/ -o /dev/null -D "$work/headers"
-    grep -qi '^cache-control: max-age=600' "$work/headers" || fail "no Cache-Control on a static site"
-    etag=$(sed -n 's/^etag: \(.*\)\r$/\1/Ip' "$work/headers")
-    for n in 2 3 4 5; do
-        update_static cheeseboard "$n"
-        answers /cheeseboard/ "<p>cheeseboard-1</p>"
-        [ "$(vm 'cd /var/lib/blog/sites/cheeseboard && echo cheeseboard_*')" = cheeseboard_1.raw ] ||
-            fail "refused image $n wasn't deleted"
-    done
-    vm 'journalctl -b -u image-update@cheeseboard -o cat --no-pager | grep Refusing'
-    # The new site replaces the old one while Caddy keeps answering, and browsers notice.
-    rm -f "$work/stop"
-    while [ ! -e "$work/stop" ]; do get /cheeseboard/ -f || echo failed; done > "$work/load.log" 2>/dev/null &
-    load_pid=$!
-    update_static cheeseboard 6
-    sleep 1; touch "$work/stop"; wait "$load_pid"
-    echo "During the swap:"; sort "$work/load.log" | uniq -c
-    ! grep -qv '^<p>cheeseboard-[16]</p>$' "$work/load.log" || fail "requests failed while a static site changed"
-    answers /cheeseboard/ "<p>cheeseboard-6</p>"
-    [ "$(get /cheeseboard/ -H "If-None-Match: $etag")" = "<p>cheeseboard-6</p>" ] ||
-        fail "a browser with the old page keeps it"
-    [ "$(vm 'systemctl show -P MainPID caddy')" = "$caddy_pid" ] || fail "Caddy restarted for a static site"
-    vm 'systemctl stop blog-server.socket blog-server.service'
-    answers /cheeseboard/ "<p>cheeseboard-6</p>"   # without the server
-    vm 'systemctl start blog-server.socket'
-fi
+    [ "$(vm 'cd /var/lib/blog/sites/cheeseboard && echo cheeseboard_*')" = cheeseboard_1.raw ] ||
+        fail "refused image $n wasn't deleted"
+done
+vm 'journalctl -b -u image-update@cheeseboard -o cat --no-pager | grep Refusing'
+# The new site replaces the old one while Caddy keeps answering, and browsers notice.
+rm -f "$work/stop"
+while [ ! -e "$work/stop" ]; do get /cheeseboard/ -f || echo failed; done > "$work/load.log" 2>/dev/null &
+load_pid=$!
+update_static cheeseboard 6
+sleep 1; touch "$work/stop"; wait "$load_pid"
+echo "During the swap:"; sort "$work/load.log" | uniq -c
+! grep -qv '^<p>cheeseboard-[16]</p>$' "$work/load.log" || fail "requests failed while a static site changed"
+answers /cheeseboard/ "<p>cheeseboard-6</p>"
+[ "$(get /cheeseboard/ -H "If-None-Match: $etag")" = "<p>cheeseboard-6</p>" ] ||
+    fail "a browser with the old page keeps it"
+[ "$(vm 'systemctl show -P MainPID caddy')" = "$caddy_pid" ] || fail "Caddy restarted for a static site"
+vm 'systemctl stop blog-server.socket blog-server.service'
+answers /cheeseboard/ "<p>cheeseboard-6</p>"   # without the server
+vm 'systemctl start blog-server.socket'
 
 step "Rebooting"
 reboot_vm
 check 1
 [ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in a reboot"
-[ "$name" != blog ] || answers /cheeseboard/ "<p>cheeseboard-6</p>"
+answers /cheeseboard/ "<p>cheeseboard-6</p>"
 
 step "Updating to version 2"
-if [ "$name" = blog ]; then
-    # What the timer starts at 04:00: it downloads, stages and reboots by itself.
-    vm 'systemctl is-active -q os-update.timer' || fail "the OS update timer isn't active"
-    vm 'systemctl start --no-block os-update.service'
-    wait_boot
-    vm 'journalctl -b -1 -u os-update --no-pager' > "$out/upgrade.log" 2>&1 || true
-else
-    vm 'set -e; systemd-run --quiet --wait --pipe --property=MemoryAccounting=yes bootc upgrade; free -m; df -h /var /sysroot' \
-        > "$out/upgrade.log" 2>&1 || { cat "$out/upgrade.log" >&2; fail "bootc upgrade"; }
-    tail -12 "$out/upgrade.log"
-    reboot_vm
-fi
+# What the timer starts at 04:00: it downloads, stages and reboots by itself.
+vm 'systemctl is-active -q os-update.timer' || fail "the OS update timer isn't active"
+vm 'systemctl start --no-block os-update.service'
+wait_boot
+vm 'journalctl -b -1 -u os-update --no-pager' > "$out/upgrade.log" 2>&1 || true
 check 2
 [ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in an update"
-if [ "$name" = blog ]; then
-    boot_id=$(vm 'cat /proc/sys/kernel/random/boot_id')
-    vm 'systemctl start os-update.service' ||
-        { vm 'journalctl -b -u os-update --no-pager' >&2; fail "os-update.service failed with no update"; }
-    [ "$(vm 'cat /proc/sys/kernel/random/boot_id')" = "$boot_id" ] || fail "rebooted with no update"
-fi
+boot_id=$(vm 'cat /proc/sys/kernel/random/boot_id')
+vm 'systemctl start os-update.service' ||
+    { vm 'journalctl -b -u os-update --no-pager' >&2; fail "os-update.service failed with no update"; }
+[ "$(vm 'cat /proc/sys/kernel/random/boot_id')" = "$boot_id" ] || fail "rebooted with no update"
 stop_vm
 
 step "Booting with firmware that trusts another key"

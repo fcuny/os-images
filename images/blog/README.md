@@ -3,7 +3,7 @@
 A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's the [Debian bootc image](../base/README.md) with four changes:
 
 - **No sshd.** Nobody logs in to the machine: a change is a new image.
-- **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` like [the demo's](../../examples/sealed-demo/README.md) doesn't allow.
+- **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` doesn't allow.
 - **Caddy**, serving `fcuny.net` and `vm.fcuny.net` over HTTPS, with certificates from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes.
 
 - **The website comes as a signed image**, separate from the OS. See below.
@@ -47,10 +47,10 @@ Known limits:
 
 ## Publishing
 
-The **bootc sealed image** workflow publishes it, with `image` set to `blog`, to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. They aren't the demo's, so the blog's firmware doesn't boot the demo, which takes SSH logins, and its TPM doesn't unlock `/var` for it. The workflow builds the bootc image from the same commit.
+The **bootc sealed image** workflow publishes it to `ghcr.io/fcuny/os-images/blog`, for amd64 only. It runs the boot test first, then waits for a reviewer's approval in the `blog-secureboot` environment. That environment holds the blog's own keys, whose public halves are in this directory: `secureboot.crt` and `pcr-signing.pem`. The workflow builds the bootc image from the same commit.
 
 ```sh
-gh workflow run bootc-sealed-image.yml -f image=blog -f version=4
+gh workflow run bootc-sealed-image.yml -f version=4
 ```
 
 ## OS updates
@@ -91,7 +91,7 @@ echo "$(sed -n 's/^ARG CADDY_SHA256=//p' images/blog/Containerfile)  $deb" | sha
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
 
 ## Not done yet
 

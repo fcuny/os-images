@@ -3,10 +3,8 @@
 # Sourced by the gce-* scripts. The defaults are this repository's own project;
 # set these in your shell to use another:
 #   GCE_PROJECT  the project to use
-#   GCE_ZONE     a zone with C4A machines, or any zone for ARCH=amd64
+#   GCE_ZONE     a zone with C4A machines, or any zone for BLOG=1
 #   GCE_BUCKET   a private bucket, for uploading the image
-#   GCE_UPDATES_BUCKET  a bucket readable by anyone, for the mkosi image's update files
-#                       (the bootc image updates from ghcr.io instead)
 # BLOG=1 picks the blog's own project and its private bucket instead.
 if [ -n "${BLOG:-}" ]; then
     GCE_PROJECT=${GCE_PROJECT:-fcuny-blog}
@@ -16,6 +14,3 @@ GCE_PROJECT=${GCE_PROJECT:-os-images-515517}
 GCE_ZONE=${GCE_ZONE:-us-west1-a}
 GCE_BUCKET=${GCE_BUCKET:-os-images-515517-images}
 GCE_REGION=${GCE_ZONE%-*}
-# Where the image fetches updates from. GCS can't make one folder of a bucket
-# public, so the update files get a public bucket of their own.
-GCE_UPDATE_URL="https://storage.googleapis.com/${GCE_UPDATES_BUCKET:-}/"

@@ -1,13 +1,6 @@
 # Local state: SSH keys, build outputs, the VM disk and update files.
 /.state/
-# mkosi, if run directly in examples/mkosi/.
-/examples/mkosi/mkosi.output/
-/examples/mkosi/mkosi.tools/
-/examples/mkosi/mkosi.cache/
 .DS_Store
-# The demo signing key, made locally (see scripts/README.md).
-/examples/mkosi/mkosi.key
-/examples/mkosi/mkosi.crt
-/examples/mkosi/mkosi.extra/usr/share/demo/ssh-user-ca.pub
-# Where mkosi/ used to be: a clone from before the move may still have its signing key there.
+# The mkosi image was in these two, and is gone. An old clone may still have its signing key there.
+/examples/mkosi/
 /mkosi/
