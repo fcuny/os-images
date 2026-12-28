@@ -1,6 +1,6 @@
 # The images of the website's server, signed with the site key. In their own
 # directory of the bucket, with their own manifest. systemd-sysupdate only
-# downloads them: server-update checks their signature and version.
+# downloads them: blog-update checks their signature and version.
 [Transfer]
 Verify=no
 

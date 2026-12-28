@@ -73,15 +73,54 @@ func TestBuild(t *testing.T) {
 }
 
 func TestSeal(t *testing.T) {
-	got := sealArgs("/repo", "localhost/unsealed", "images/blog", "localhost/blog:v1", "/tmp/sb.key", "/tmp/pcr.key")
+	got := sealArgs("/repo", "localhost/unsealed", "images/blog", "localhost/blog:v1", "/tmp/sb.key", "/tmp/pcr.key",
+		[]string{"--build-context", "commands=/tmp/bin"})
 	want := []string{
 		"build", "--no-hostname", "--no-hosts", "--build-context", "apt=/repo/images/apt",
-		"--build-arg", "BASE=localhost/unsealed", "--build-context", "keys=images/blog",
+		"--build-context", "commands=/tmp/bin", "--build-arg", "BASE=localhost/unsealed", "--build-context", "keys=images/blog",
 		"--secret", "id=secureboot_key,src=/tmp/sb.key", "--secret", "id=pcr_key,src=/tmp/pcr.key",
 		"-t", "localhost/blog:v1", "/repo/sealing",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// The commands that run in an image are compiled first, into a directory that podman gets.
+func TestCommands(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ args, commands, fail string }{
+		{"build images/blog tag --build-arg BASE=base", "./cmd/blog-status ./cmd/blog-update", ""},
+		{"build /copy/images/blog/ tag", "./cmd/blog-status ./cmd/blog-update", "build"},
+		{"seal unsealed images/blog tag sb.key pcr.key", "./cmd/repart-var", ""},
+		{"seal unsealed images/blog tag sb.key pcr.key", "./cmd/repart-var", "CGO_ENABLED=0"},
+	} {
+		t.Setenv("TMPDIR", t.TempDir())
+		podman := recorder{fail: test.fail}
+		if err := image(t.Context(), podman.run, io.Discard, strings.Fields(test.args)); (err != nil) != (test.fail != "") {
+			t.Errorf("%s: got error %v", test.args, err)
+		}
+		compile := strings.Join(podman.calls[0], " ")
+		_, rest, _ := strings.Cut(compile, " -o ")
+		bin, names, _ := strings.Cut(rest, " ")
+		if !strings.HasPrefix(compile, "env CGO_ENABLED=0 GOOS=linux ") || !strings.Contains(compile, " go build -C "+root+" ") ||
+			names != test.commands {
+			t.Errorf("%s: compiles with %q", test.args, compile)
+		}
+		switch {
+		case test.fail == "CGO_ENABLED=0":
+			if len(podman.calls) != 1 {
+				t.Errorf("%s: built the image without its commands: %q", test.args, podman.calls)
+			}
+		case len(podman.calls) != 2 || !strings.Contains(strings.Join(podman.calls[1], " "), " --build-context commands="+bin+" "):
+			t.Errorf("%s: got %q", test.args, podman.calls)
+		}
+		if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) != 0 {
+			t.Errorf("%s: left %v behind, %v", test.args, left, err)
+		}
 	}
 }
 

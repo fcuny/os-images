@@ -1,5 +1,5 @@
 # The website's images, signed with the key whose certificate is in
-# /usr/lib/verity.d. systemd-sysupdate only downloads them: site-update
+# /usr/lib/verity.d. systemd-sysupdate only downloads them: blog-update
 # switches Caddy to one once its signature checks out. The manifest isn't
 # signed (Verify=no), so the bucket decides which versions exist.
 [Transfer]

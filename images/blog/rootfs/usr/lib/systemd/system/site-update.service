@@ -6,6 +6,6 @@ After=network-online.target caddy.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/blog/site-update
+ExecStart=/usr/libexec/blog/blog-update site
 StateDirectory=blog/site
 RuntimeDirectory=blog

@@ -52,8 +52,10 @@ step() { printf '\n== %s (%ds)\n' "$1" "$SECONDS"; }
 fail() { echo "FAILED: $1" >&2; [ ! -f "$console" ] || tail -60 "$console" >&2; exit 1; }
 
 step "Building the commands"
+# The image command also compiles the ones that run in the images.
+export GOCACHE=$work/go-cache
 # Without cgo, they also run in the container that packs the sites.
-CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -buildvcs=false -o "$work/bin/" ./cmd/image ./cmd/site-image ||
+CGO_ENABLED=0 go build -buildvcs=false -o "$work/bin/" ./cmd/image ./cmd/site-image ||
     fail "building the commands"
 
 step "Making throwaway keys"
@@ -86,7 +88,7 @@ cp "$root"/cmd/site-image/site.repart.d/[12]* "$work/sites/unsigned.d/"
 for n in 2 4 5; do
     mkdir -p "$work/servers/$n"/{etc,proc,sys,dev,run,tmp,var/tmp,usr/bin,usr/lib}
     printf 'IMAGE_ID=blog-server\nIMAGE_VERSION=%s\n' "$n" > "$work/servers/$n/usr/lib/os-release"
-    CGO_ENABLED=0 GOCACHE="$work/go-cache" go build -ldflags "-X main.version=$n" \
+    CGO_ENABLED=0 go build -ldflags "-X main.version=$n" \
         -o "$work/servers/$n/usr/bin/site" "$root/scripts/blog/test-server/main.go" ||
         fail "building the test server"
 done
@@ -275,7 +277,9 @@ reboot_vm() {
 }
 status_has() { # PATTERN...: the status page, asked from an address of Google's tunnels, has a line for each
     local page pattern address=35.235.240.5
-    page=$(vm "ip addr replace $address/32 dev lo && curl -fsS --max-time 10 --interface $address http://$address:8081/") ||
+    # The image has no curl. A connection to an address of the machine itself also comes from that address.
+    page=$(vm "ip addr replace $address/32 dev lo && exec 3<>/dev/tcp/$address/8081 &&
+        printf 'GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && timeout 10 cat <&3") ||
         fail "the status page doesn't answer: $page"
     for pattern in "$@"; do
         grep -q -- "$pattern" <<< "$page" || fail "the status page has no '$pattern': $page"
