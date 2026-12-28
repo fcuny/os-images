@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 // Package siteimage reads the directories where the blog's machine keeps the images of a site or of its server.
-// systemd-sysupdate downloads them there as NAME_VERSION.raw, and current.raw is the one in use.
+// systemd-sysupdate downloads them there as NAME_VERSION.raw, the name they are published under, and current.raw is
+// the one in use.
 package siteimage
 
 import (
@@ -25,8 +26,13 @@ func List(dir, name string) ([]string, error) {
 			files = append(files, entry.Name())
 		}
 	}
-	slices.SortFunc(files, func(a, b string) int { return compare(Version(b, name), Version(a, name)) })
+	Sort(files, name)
 	return files, nil
+}
+
+// Sort puts the files of images called name in order, newest first.
+func Sort(files []string, name string) {
+	slices.SortFunc(files, func(a, b string) int { return compare(Version(b, name), Version(a, name)) })
 }
 
 // Version is the version in the file name of an image called name.
