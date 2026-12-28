@@ -4,7 +4,7 @@
 # Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
 # Renovate updates the versions here (renovate.json). Build it with
-# scripts/bootc/build-image, which passes the `apt` context (images/apt). That one
+# `image build` (cmd/image), which passes the `apt` context (images/apt). That one
 # has the date of Debian's packages.
 
 # Where the compiled bootc comes from: the stage below, or an image that an

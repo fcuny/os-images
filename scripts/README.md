@@ -1,12 +1,12 @@
 # The scripts
 
-They build and test the images on Linux, and run the blog on Google Cloud. `bootc/` holds what builds, tests and runs the images, and `blog/` what the blog image needs. Each script's first lines say what it does. The disks that `gce-image` downloads go in `.state/`, which isn't committed.
+They test the images on Linux, and run the blog on Google Cloud. `bootc/` holds what tests and runs the images, and `blog/` what the blog image needs. The commands that build the images are in `cmd`. Each script's first lines say what it does. The disks that `gce-image` downloads go in `.state/`, which isn't committed.
 
 Run them from the top of the repository.
 
 ## Requirements
 
-- **To build an image:** Linux with podman, on a machine of the image's architecture. GitHub's runners do it for the published ones.
+- **To build an image:** Linux with podman and Go, on a machine of the image's architecture. GitHub's runners do it for the published ones.
 - **To run the boot test** (`bootc/test-sealed`): the packages that the [workflow](../.github/workflows/bootc-test.yml) installs, and KVM on an amd64 machine.
 - **For Google Cloud:** `gcloud` and `gh`, logged in.
 

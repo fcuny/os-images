@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # The blog's web server, before it's sealed: the Debian bootc image with
 # Caddy, a read-only /etc and no sshd. sealing/Containerfile seals it
-# (scripts/bootc/seal).
+# (`image seal`).
 
 # images/base, without its initramfs.
 ARG BASE

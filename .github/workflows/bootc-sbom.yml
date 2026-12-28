@@ -2,7 +2,7 @@
 # Write the SBOM (software bill of materials) of each image that a workflow has just published, and sign it.
 # The workflows that publish images call this one.
 #
-# The SBOM has what Syft finds in the image (scripts/bootc/sbom). GitHub keeps the signed copy, for the image's
+# The SBOM has what Syft finds in the image (cmd/image). GitHub keeps the signed copy, for the image's
 # digest. README.md says how to read it.
 #
 # Syft reads the image in a job that can't write or sign anything. The one that signs only runs GitHub's own
@@ -41,13 +41,22 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the image command
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+
       # Syft doesn't run the image, so this machine can have another architecture.
       - name: Write the SBOM
         env:
           IMAGE: ${{ inputs.image }}@${{ matrix.digest }}
         run: |
           podman pull -q "$IMAGE"
-          scripts/bootc/sbom "$IMAGE" > "$RUNNER_TEMP/sbom.spdx.json"
+          "$RUNNER_TEMP/bin/image" sbom "$IMAGE" > "$RUNNER_TEMP/sbom.spdx.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

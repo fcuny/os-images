@@ -7,7 +7,8 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the blog builds on | arm64, amd64 |
 | [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd | amd64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | |
-| [`scripts`](scripts/README.md) | The scripts that build, test and run them, and what they need | |
+| `cmd` | The commands that build the images, in Go. Each one's `main.go` says what it does | Linux |
+| [`scripts`](scripts/README.md) | The scripts that test and run them, and what they need | |
 
 The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
 
@@ -18,10 +19,10 @@ GitHub Actions publishes both images:
 
 ## Dependencies
 
-The Containerfiles and the scripts pin what they use to an exact version: a digest, a commit, a checksum or a date. Build the images with `scripts/bootc/build-image`, on Linux:
+The Containerfiles, the commands and the scripts pin what they use to an exact version: a digest, a commit, a checksum or a date. Build the images with the `image` command, on Linux with podman and Go:
 
 ```sh
-scripts/bootc/build-image images/base localhost/debian-bootc
+go tool image build images/base localhost/debian-bootc
 ```
 
 [Renovate](https://docs.renovatebot.com) updates the pins every Saturday, in the **renovate** workflow (`renovate.json`). It needs a GitHub App, [set up once](.github/renovate.md). Each update is a pull request, which runs the tests. For an urgent fix, change the pin yourself, or run the workflow: `gh workflow run renovate.yml`. What you tick in Renovate's dashboard issue, or in a pull request, waits for the next run too.
@@ -50,7 +51,7 @@ gh attestation verify oci://ghcr.io/fcuny/os-images/debian-bootc:vN-arm64 --repo
 - **For known vulnerabilities,** use `grype sbom:sbom.spdx.json --distro debian:14`. Without `--distro`, it reports the ones of every Debian release.
 - **An image from before this has none.**
 
-To write one yourself, use `scripts/bootc/sbom IMAGE`, on Linux.
+To write one yourself, use `go tool image sbom IMAGE`, on Linux.
 
 ## License
 
