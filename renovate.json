@@ -1,16 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Every update waits for Saturday, UTC.",
+  "description": "The renovate workflow says when this runs, so there is no schedule here.",
   "extends": [":dependencyDashboard"],
-  "timezone": "Etc/UTC",
-  "schedule": ["* * * * 6"],
-  "updateNotScheduled": false,
   "prHourlyLimit": 0,
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Images that scripts and actions run. Renovate finds the ones in Containerfiles by itself.",
-      "managerFilePatterns": ["/^scripts/", "/^\\.github/actions/"],
+      "description": "Images that scripts, actions and workflows run. Renovate finds the ones in Containerfiles by itself.",
+      "managerFilePatterns": ["/^scripts/", "/^\\.github/(actions|workflows)/"],
       "matchStrings": ["(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9/._-]+):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker"
     },

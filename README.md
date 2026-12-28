@@ -24,7 +24,7 @@ The Containerfiles and the scripts pin what they use to an exact version: a dige
 scripts/bootc/build-image images/base localhost/debian-bootc
 ```
 
-[Renovate](https://docs.renovatebot.com) updates the pins every Saturday (`renovate.json`), once its GitHub app is installed on this repository. Each update is a pull request, which runs the tests. For an urgent fix, change the pin yourself, or pick the update in Renovate's dashboard issue.
+[Renovate](https://docs.renovatebot.com) updates the pins every Saturday, in the **renovate** workflow (`renovate.json`). It needs a GitHub App, [set up once](.github/renovate.md). Each update is a pull request, which runs the tests. For an urgent fix, change the pin yourself, or run the workflow: `gh workflow run renovate.yml`. What you tick in Renovate's dashboard issue, or in a pull request, waits for the next run too.
 
 **Debian's packages** in the bootc images come from [snapshot.debian.org](https://snapshot.debian.org), as they were on the date in `scripts/bootc/apt-install`. So an image gets its security updates only with a new date. Renovate proposes one together with the newest `debian:forky-slim`. It changes every image, and compiles bootc again. The machines keep Debian's normal apt sources.
 
