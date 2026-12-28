@@ -1,39 +1,23 @@
 # The scripts
 
-They build images in a Linux VM, boot them on the Mac, and run them on Google Cloud. `bootc/` holds what builds, tests and runs the images, and `blog/` what the blog image needs. Each script's first lines say what it does. Local state (keys, builds, VM disks) lives in `.state/`, which isn't committed.
+They build and test the images on Linux, and run the blog on Google Cloud. `bootc/` holds what builds, tests and runs the images, and `blog/` what the blog image needs. Each script's first lines say what it does. The disks that `gce-image` downloads go in `.state/`, which isn't committed.
 
-Run them from the top of the repository. The walkthrough is with [the bootc image](../images/base/README.md#walkthrough).
+Run them from the top of the repository.
 
 ## Requirements
 
-- macOS on Apple silicon.
-- [c2vm](https://github.com/fcuny/c2vm) 0.2 or later, for builds. Set `C2VM` if the right one isn't first on your `PATH`.
-- qemu 11.2 or later from Homebrew (`brew install qemu`), which ships the edk2 UEFI firmware.
-
-Builds run in a c2vm VM, the workbench, since podman needs Linux. Images boot on the Mac itself with qemu and Apple's hypervisor (`-accel hvf`). Booting inside c2vm would need nested virtualization, which only M3 and later chips have.
+- **To build an image:** Linux with podman, on a machine of the image's architecture. GitHub's runners do it for the published ones.
+- **To run the boot test** (`bootc/test-sealed`): the packages that the [workflow](../.github/workflows/bootc-test.yml) installs, and KVM on an amd64 machine.
+- **For Google Cloud:** `gcloud` and `gh`, logged in.
 
 ## On Google Cloud
 
-The `gce-*` scripts use this repository's project by default (`scripts/gce-env`):
+`bootc/gce-image`, `bootc/gce-vm` and `blog/status` use the blog's project by default (`scripts/gce-env`). Set these in your shell to use another:
 
 | Variable | Default | What it is |
 |---|---|---|
-| `GCE_PROJECT` | `os-images-515517` | the project |
-| `GCE_ZONE` | `us-west1-a` | a zone with C4A machines, or any zone for the blog |
-| `GCE_BUCKET` | `os-images-515517-images` | a private bucket for the image upload |
+| `GCE_PROJECT` | `fcuny-blog` | the project |
+| `GCE_ZONE` | `us-west1-a` | the VM's zone |
+| `GCE_BUCKET` | `fcuny-blog-images` | a private bucket for the image upload |
 
-`BLOG=1` switches the defaults to the blog's project, `fcuny-blog`, and its bucket, `fcuny-blog-images` (see [the blog image](../images/blog/README.md#run-it-on-gce)).
-
-Set them in your shell to use your own project:
-
-```sh
-export GCE_PROJECT=my-project GCE_ZONE=us-central1-b GCE_BUCKET=my-images
-```
-
-The image bucket is private, and deletes uploads after 7 days: a GCE image keeps its own copy once imported. To make one in another project:
-
-```sh
-gcloud storage buckets create gs://$GCE_BUCKET --project $GCE_PROJECT --location ${GCE_ZONE%-*} --uniform-bucket-level-access --public-access-prevention
-echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' > lifecycle.json
-gcloud storage buckets update gs://$GCE_BUCKET --lifecycle-file lifecycle.json
-```
+[SETUP.md](../images/blog/SETUP.md) has the commands that made the project and its bucket.

@@ -1,46 +1,31 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# gce-image VERSION: install the published bootc image at VERSION (ghcr.io, from the
-# bootc image workflow) on a 10G disk, and turn it into a GCE image named bootc-demo-VERSION, for arm64.
-# The host tracks ghcr.io's :latest. Root's authorized_keys is .state/keys/id_ed25519.pub,
-# written at install: GCE has no SMBIOS credentials, and the image runs no guest agent.
-# BLOG=1 makes blog-VERSION, for amd64, from the disk that the bootc sealed image workflow installed for the
-# blog image. Its firmware trusts only images/blog/secureboot.crt (as its PK, KEK and db). It's in the blog's
-# own project (gce-env), and needs no workbench.
-# With BLOG=1, DISK_TAR and CERT use another disk and certificate, such as the ones the bootc test workflow keeps.
+# gce-image VERSION: make the GCE image blog-VERSION, for amd64, from the disk that the bootc sealed image
+# workflow installed for the blog image. Its firmware trusts only images/blog/secureboot.crt (as its PK, KEK
+# and db).
+# DISK_TAR and CERT use another disk and certificate, such as the ones the bootc test workflow keeps.
 set -eu
-. "$(dirname "$0")/../lib.sh"
 . "$(dirname "$0")/../gce-env"
 v=${1:?usage: gce-image VERSION}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=$root/.state/out
 reg=${BOOTC_REGISTRY:-ghcr.io/fcuny/os-images}
-set --
-if [ -n "${BLOG:-}" ]; then
-    name=blog-$v gce_arch=X86_64
-    # GCE takes the firmware's keys from the image, as DER certificates.
-    der=$STATE/out/secureboot.der
-    mkdir -p "$STATE/out"
-    openssl x509 -in "${CERT:-$ROOT/images/blog/secureboot.crt}" -outform DER -out "$der"
-    set -- --platform-key-file "$der" --key-exchange-key-file "$der" --signature-database-file "$der"
-    if [ -n "${DISK_TAR:-}" ]; then
-        tar=$DISK_TAR
-    else
-        dir=$STATE/out/$name-amd64
-        rm -rf "$dir"
-        gh run download --repo "${reg#ghcr.io/}" --name "$name-amd64" --dir "$dir"
-        tar=$dir/disk.tar.gz
-    fi
+name=blog-$v
+# GCE takes the firmware's keys from the image, as DER certificates.
+der=$out/secureboot.der
+mkdir -p "$out"
+openssl x509 -in "${CERT:-$root/images/blog/secureboot.crt}" -outform DER -out "$der"
+if [ -n "${DISK_TAR:-}" ]; then
+    tar=$DISK_TAR
 else
-    name=bootc-demo-$v gce_arch=ARM64 tar=$STATE/out/bootc-demo-$v.gce.tar.gz
-    ip=$(workbench_ip); [ -n "$ip" ] || { echo "no workbench running (scripts/bootc/workbench)" >&2; exit 1; }
-    # GCE imports a file named disk.raw, a whole number of GiB, in a tar.gz that GNU tar wrote.
-    # The install leaves /work/disk.raw, 10 GiB and sparse, on the workbench's own disk: pack
-    # that one, not the copy in /out, which crosses the shared folder twice.
-    # shellcheck disable=SC2086,SC2029
-    ssh $SSH_OPTS "root@$ip" "set -e; bootc-install-image $v $reg /keys/id_ed25519.pub; rm -f /out/bootc-disk.raw
-        tar --format=oldgnu -Sczf /out/$name.gce.tar.gz -C /work disk.raw"
+    dir=$out/$name-amd64
+    rm -rf "$dir"
+    gh run download --repo "${reg#ghcr.io/}" --name "$name-amd64" --dir "$dir"
+    tar=$dir/disk.tar.gz
 fi
 gcloud storage cp "$tar" "gs://$GCE_BUCKET/images/$name.gce.tar.gz" --project "$GCE_PROJECT"
 gcloud compute images create "$name" --project "$GCE_PROJECT" \
     --source-uri "gs://$GCE_BUCKET/images/$name.gce.tar.gz" \
-    --architecture "$gce_arch" --guest-os-features UEFI_COMPATIBLE,GVNIC \
-    --storage-location "$GCE_REGION" "$@"
+    --architecture X86_64 --guest-os-features UEFI_COMPATIBLE,GVNIC \
+    --storage-location "$GCE_REGION" \
+    --platform-key-file "$der" --key-exchange-key-file "$der" --signature-database-file "$der"

@@ -139,15 +139,8 @@ COPY --from=initramfs /out/ /usr/lib/modules/
 
 FROM ${VARIANT}
 # Last, so that a new version only changes the final layers.
-# REGISTRY is the workbench's registry, which serves updates over plain HTTP.
-ARG REGISTRY=
 ARG IMAGE_VERSION=1
-RUN if [ -n "$REGISTRY" ]; then \
-        mkdir -p /etc/containers/registries.conf.d && \
-        printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "$REGISTRY" \
-            > /etc/containers/registries.conf.d/50-demo-registry.conf; \
-    fi && \
-    echo "$IMAGE_VERSION" > /usr/lib/demo-version
+RUN echo "$IMAGE_VERSION" > /usr/lib/demo-version
 LABEL containers.bootc=1 org.opencontainers.image.version=$IMAGE_VERSION \
     org.opencontainers.image.source=https://github.com/fcuny/os-images
 # A warning fails the build. The two skipped lints don't apply here:

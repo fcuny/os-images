@@ -7,9 +7,9 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the blog builds on | arm64, amd64 |
 | [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd | amd64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | |
-| [`scripts`](scripts/README.md) | The scripts that build and boot them, and what they need | macOS on Apple silicon |
+| [`scripts`](scripts/README.md) | The scripts that build, test and run them, and what they need | |
 
-To try the bootc image on a Mac, check the [requirements](scripts/README.md#requirements), then follow its [walkthrough](images/base/README.md#walkthrough). The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
+The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
 
 GitHub Actions publishes both images:
 
@@ -31,7 +31,6 @@ scripts/bootc/build-image images/base localhost/debian-bootc
 Not pinned yet:
 
 - **What the tests run on.** qemu, its firmware and podman are GitHub's and Ubuntu's current ones.
-- **The workbench.** Its Fedora image and packages are the current ones.
 
 ## What is in an image
 
