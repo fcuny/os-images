@@ -35,7 +35,7 @@ work=$(mktemp -d)
 # The test builds from a copy of the repository, with its own keys in it.
 repo=$work/repo
 image_dir=$repo/$(realpath --relative-to="$root" "$1")
-ssh_port=2222 http_port=8080 https_port=8443
+ssh_port=2222 http_port=8080 https_port=8443 status_port=8081
 image=localhost/$name
 # 10.0.2.2 is the host, as the VM sees it through qemu's user network.
 target=10.0.2.2:5000/$name:latest
@@ -242,7 +242,7 @@ start_vm() { # KEY: boot with firmware that trusts ours or other
         -drive if=pflash,format=raw,unit=1,file="$work/$1.fd" \
         -chardev socket,id=tpm,path="$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
         -device virtio-scsi-pci -drive if=none,id=hd,format=raw,file="$work/disk.raw" -device scsi-hd,drive=hd \
-        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443 \
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443,hostfwd=tcp:127.0.0.1:$status_port-:8081 \
         -device virtio-rng-pci -device virtio-serial-pci \
         -chardev pipe,id=test,path="$work/vm" -device virtserialport,chardev=test,name=test \
         -smbios type=11,value=io.systemd.credential.binary:systemd.extra-unit.test-shell.service="$test_unit" \
@@ -281,6 +281,14 @@ wait_boot() { # wait for the VM to say it's up, then for the boot to finish
 reboot_vm() {
     base64 -w0 <<< 'systemctl reboot' >&"$vm_in"; echo >&"$vm_in"
     wait_boot
+}
+status_has() { # PATTERN...: the status page, asked from an address of Google's tunnels, has a line for each
+    local page pattern address=35.235.240.5
+    page=$(vm "ip addr replace $address/32 dev lo && curl -fsS --max-time 10 --interface $address http://$address:8081/") ||
+        fail "the status page doesn't answer: $page"
+    for pattern in "$@"; do
+        grep -q -- "$pattern" <<< "$page" || fail "the status page has no '$pattern': $page"
+    done
 }
 check() { # VERSION
     local failed
@@ -329,8 +337,12 @@ check_blog() { # VERSION
         fail "a configuration extension can't be merged over /etc"
     # systemd-resolved answers for _gateway itself, so this needs nothing outside the VM.
     vm 'getent -s dns hosts _gateway && resolvectl dns | grep 10.0.2.3' || fail "no name resolution"
-    listening=$(vm "ss -Hltn | awk '{print \$4}' | grep -vE '^(127\.|\[::1\])' | sort -u")
-    [ "$listening" = "$(printf '*:443\n*:80')" ] || fail "listening on more than ports 80 and 443: $listening"
+    listening=$(vm "ss -Hltn | awk '{print \$4}' | grep -vE '^(127\.|\[::1\])' | LC_ALL=C sort -u")
+    [ "$listening" = "$(printf '*:443\n*:80\n0.0.0.0:8081')" ] ||
+        fail "listening on more than ports 80, 443 and 8081: $listening"
+    # The status page only answers the addresses of Google's tunnels. The host has another one.
+    ! curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$status_port/" || fail "the status page answers anyone"
+    status_has "^os  *$1 " '^failed  *nothing$' '^caddy  *active since .* UTC$' '^up since .* UTC$'
     [ "$(vm 'stat -c %U:%a /var/lib/caddy')" = caddy:700 ] || fail "Caddy's directory isn't its own"
 }
 
@@ -406,6 +418,7 @@ if [ "$name" = blog ]; then
     update_server broken 4
     server_says 2 "the previous server isn't back after a broken one"
     [ "$(vm 'cat /var/lib/blog/server/rejected')" = server_4.raw ] || fail "the broken server isn't rejected"
+    status_has '^site  *4 .*success$' '^server  *2 .*success$' "refused server_4.raw: it didn't answer"
     # No request fails while a good server replaces another.
     rm -f "$work/stop"
     while [ ! -e "$work/stop" ]; do page || echo failed; done > "$work/load.log" 2>/dev/null &
@@ -464,6 +477,7 @@ if [ "$name" = blog ]; then
         answers /cheeseboard/ "<p>cheeseboard-1</p>"
         [ "$(vm 'cd /var/lib/blog/sites/cheeseboard && echo cheeseboard_*')" = cheeseboard_1.raw ] ||
             fail "refused image $n wasn't deleted"
+        status_has '^cheeseboard  *1 .*success$' "refused cheeseboard_$n.raw: "
     done
     vm 'journalctl -b -u image-update@cheeseboard -o cat --no-pager | grep Refusing'
     # The new site replaces the old one while Caddy keeps answering, and browsers notice.
@@ -475,6 +489,8 @@ if [ "$name" = blog ]; then
     echo "During the swap:"; sort "$work/load.log" | uniq -c
     ! grep -qv '^<p>cheeseboard-[16]</p>$' "$work/load.log" || fail "requests failed while a static site changed"
     answers /cheeseboard/ "<p>cheeseboard-6</p>"
+    status_has '^cheeseboard  *6 .*success$' '^cpuids  *1 .*success$' '^server  *5 .*success$'
+    ! vm 'cat /var/lib/blog/sites/cheeseboard/refused' 2>/dev/null || fail "a good image leaves a refused one behind"
     [ "$(get /cheeseboard/ -H "If-None-Match: $etag")" = "<p>cheeseboard-6</p>" ] ||
         fail "a browser with the old page keeps it"
     [ "$(vm 'systemctl show -P MainPID caddy')" = "$caddy_pid" ] || fail "Caddy restarted for a static site"

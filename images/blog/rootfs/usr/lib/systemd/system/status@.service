@@ -1,0 +1,40 @@
+[Unit]
+Description=Answer a request for the status page
+Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
+# A failed answer must not show up as a failed unit in the next one.
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/blog/status
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=20
+User=blog-status
+MemoryMax=64M
+TasksMax=32
+
+# It only talks to systemd, over a local socket.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+RemoveIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

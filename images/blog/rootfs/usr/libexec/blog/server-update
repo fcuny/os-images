@@ -36,6 +36,8 @@ genuine() { # IMAGE VERSION
 
 status=0
 /usr/lib/systemd/systemd-sysupdate --component=server update || status=$?
+# The status page shows what the last check refused.
+[ "$status" -ne 0 ] || rm -f refused
 
 # sysupdate names them server_VERSION.raw.
 newest=$(find . -maxdepth 1 -name 'server_*.raw' -printf '%f\n' | sort -V | tail -1)
@@ -48,6 +50,7 @@ if [ -n "$newest" ] && ! [ "$newest" -ef current.raw ] && [ "$newest" != "$(cat 
         restart
     else
         echo "Refusing $newest: its signature or its version doesn't check out." >&2
+        echo "$newest: its signature or its version doesn't check out" > refused
         rm -f "$newest"
     fi
 fi

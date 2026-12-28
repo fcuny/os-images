@@ -9,9 +9,9 @@ The commands that created what the blog runs on, in the order they ran in Decemb
 | Website images | bucket `gs://fcuny-blog-site`, public |
 | Disk uploads for imports | bucket `gs://fcuny-blog-images`, private, deleted after 7 days |
 | OS images for the VM | Artifact Registry `us-west1-docker.pkg.dev/fcuny-blog/os/blog`, public |
-| Network | VPC `blog`, dual-stack subnet `blog-dual`, firewall rules `blog-allow-http` (IPv6) and `blog-allow-http-ipv4` |
+| Network | VPC `blog`, dual-stack subnet `blog-dual`, firewall rules `blog-allow-http` (IPv6), `blog-allow-http-ipv4` and `blog-allow-iap` |
 | VM addresses | reserved IPv4 `blog-ipv4` and IPv6 `/96` `blog-ipv6` |
-| CI access | workload identity pool `github`, providers `fcuny-net` and `os-images` |
+| CI access | workload identity pool `github`, providers `fcuny-net`, `cheeseboard`, `cpuids` and `os-images` |
 | Signing keys | site key (fcuny.net, `site-signing`); Secure Boot and PCR keys (os-images, `blog-secureboot`) |
 
 Run everything from a shell with these set:
@@ -26,7 +26,7 @@ export PROJECT=fcuny-blog REGION=us-west1
 gcloud projects create $PROJECT --name blog
 gcloud billing projects link $PROJECT --billing-account 002E51-7CE9E1-FF5AD8
 gcloud services enable storage.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
-    compute.googleapis.com artifactregistry.googleapis.com --project $PROJECT
+    compute.googleapis.com artifactregistry.googleapis.com iap.googleapis.com --project $PROJECT
 ```
 
 A new project takes a minute or two to grant its owner every permission. A command that fails with `PERMISSION_DENIED` right after this works when run again.
@@ -57,6 +57,25 @@ gcloud compute addresses create blog-ipv6 --project $PROJECT --region $REGION --
 ```
 
 The IPv4 address costs about $3.65 a month, and IPv6 is free. The VM started with only IPv6, in a subnet named `blog`, but readers without IPv6 couldn't reach it. Google Cloud can't add IPv4 to an IPv6-only subnet or VM, so the VM was recreated in a new subnet. The copy of the OS image in Artifact Registry is from that time: ghcr.io has no IPv6 address.
+
+The status page is on port 8081. This lets in only the addresses that Google's IAP tunnels come from. A tunnel also needs the role `roles/iap.tunnelResourceAccessor`, which the project's owner doesn't have to add:
+
+```sh
+gcloud compute firewall-rules create blog-allow-iap --project $PROJECT --network blog --direction INGRESS \
+    --allow tcp:8081 --source-ranges 35.235.240.0/20 --target-tags blog
+```
+
+### No service account
+
+Enabling Compute Engine also makes a default service account that can edit the whole project, and gives it to each new VM. `gce-vm` starts the blog's VM without one. The first VM had it until it was removed, which needs a stop of about a minute:
+
+```sh
+gcloud compute instances stop blog --project $PROJECT --zone $REGION-a
+gcloud compute instances set-service-account blog --project $PROJECT --zone $REGION-a --no-service-account --no-scopes
+gcloud compute instances start blog --project $PROJECT --zone $REGION-a
+gcloud projects remove-iam-policy-binding $PROJECT --role roles/editor \
+    --member serviceAccount:396377749638-compute@developer.gserviceaccount.com
+```
 
 ### The names
 
