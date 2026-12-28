@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// Command test-server stands in for the website's server in the boot test. It
+// Command server stands in for the website's server in the boot test. It
 // serves its version on the socket systemd passes, and says if it's confined.
 package main
 

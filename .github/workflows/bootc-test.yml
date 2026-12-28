@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Build, seal and install the blog image, with throwaway keys, and boot it with
-# Secure Boot and a TPM (scripts/bootc/test-sealed). On arm64, build the bootc
+# Secure Boot and a TPM (cmd/test-sealed). On arm64, build the bootc
 # image, which runs bootc's lints.
 #
 # The compiled bootc is cached. A pull request can read main's cache, but not
@@ -23,8 +23,7 @@ on:
       - cmd/repart-var/**
       - cmd/site-image/**
       - internal/**
-      - scripts/blog/test-server/**
-      - scripts/bootc/test-sealed
+      - cmd/test-sealed/**
       - go.mod
       - .github/workflows/bootc-test.yml
       - '!**/README.md'
@@ -42,8 +41,7 @@ on:
       - cmd/repart-var/**
       - cmd/site-image/**
       - internal/**
-      - scripts/blog/test-server/**
-      - scripts/bootc/test-sealed
+      - cmd/test-sealed/**
       - go.mod
       - .github/workflows/bootc-test.yml
       - '!**/README.md'
@@ -94,8 +92,8 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Build the image command
-        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image
+      - name: Build the image command and the test
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/image ./cmd/test-sealed
 
       - name: Install qemu, the firmware and a software TPM
         if: matrix.name == 'blog'
@@ -137,7 +135,8 @@ jobs:
 
       - name: Test
         if: matrix.name == 'blog'
-        run: sudo BOOTC_FROM="$BOOTC_FROM" scripts/bootc/test-sealed "$RUNNER_TEMP/out"
+        # With this Go on root's PATH too: the test compiles the commands that it tests.
+        run: sudo env PATH="$PATH" BOOTC_FROM="$BOOTC_FROM" "$RUNNER_TEMP/bin/test-sealed" "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE

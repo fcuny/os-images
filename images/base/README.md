@@ -28,7 +28,14 @@ The package takes its visibility from this public repository, so hosts pull it w
 
 ## Tests
 
-The **bootc test** workflow runs on pull requests and on `main` (`scripts/bootc/test-sealed`), when a file that the images or their tests use changes. It builds this image, then [seals](../../sealing/README.md) and installs the [blog image](../blog/README.md) built on it, with throwaway keys. It then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so on arm64 it only builds this image, which runs bootc's lints: nothing boots the arm64 image. The compiled bootc is cached between runs, until its build steps or their versions change. The workflows that publish images always compile it.
+The **bootc test** workflow runs on pull requests and on `main` ([`cmd/test-sealed`](../../cmd/test-sealed/main.go)), when a file that the images or their tests use changes. It builds this image, then [seals](../../sealing/README.md) and installs the [blog image](../blog/README.md) built on it, with throwaway keys. It then boots the disk in qemu with Secure Boot and a TPM, in 1 GB of memory, and checks that `/var` unlocks after a reboot and after an update, and that firmware with another key refuses the image. GitHub's arm64 runners have no KVM, so on arm64 it only builds this image, which runs bootc's lints: nothing boots the arm64 image. The compiled bootc is cached between runs, until its build steps or their versions change. The workflows that publish images always compile it.
+
+To run the test yourself, use Linux on an amd64 machine with KVM, podman, Go, and the packages that the [workflow](../../.github/workflows/bootc-test.yml) installs:
+
+```sh
+go build -o /tmp/test-sealed ./cmd/test-sealed
+sudo env PATH="$PATH" /tmp/test-sealed OUT
+```
 
 ## Not done yet
 
