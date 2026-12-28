@@ -49,6 +49,12 @@ COPY rootfs/ /
 # verity.d for any image, so this key could also sign an extension for /usr.
 # Only site-update downloads images, and only for Caddy's mount.
 COPY site-signing.crt /usr/lib/verity.d/site.crt
+# The same for the static sites that have their own images, whose keys are in
+# the CI of their repositories. image-update checks which site an image is for.
+COPY cheeseboard-signing.crt /usr/lib/verity.d/cheeseboard.crt
+COPY cpuids-signing.crt /usr/lib/verity.d/cpuids.crt
+# Where Caddy's service mounts them.
+RUN mkdir -p /usr/share/blog-sites/cheeseboard /usr/share/blog-sites/cpuids
 
 # Last, so that a new version only changes the final layer.
 # demo-version is the base image's own.

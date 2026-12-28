@@ -1,0 +1,17 @@
+# The images of fcuny.net/cpuids, which the cpuids repository builds and signs.
+# In their own directory of the bucket, with their own manifest.
+# systemd-sysupdate only downloads them: image-update checks them.
+[Transfer]
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://storage.googleapis.com/fcuny-blog-site/cpuids/
+MatchPattern=cpuids_@v.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/blog/sites/cpuids
+MatchPattern=cpuids_@v.raw
+Mode=0644
+InstancesMax=3

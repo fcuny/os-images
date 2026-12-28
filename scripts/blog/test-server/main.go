@@ -27,6 +27,9 @@ func main() {
 	http.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "Server", version)
 	})
+	http.HandleFunc("GET /cpuids/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "Module")
+	})
 	http.HandleFunc("GET /confined", func(w http.ResponseWriter, r *http.Request) {
 		if reason := escape(); reason != "" {
 			fmt.Fprintln(w, reason)
