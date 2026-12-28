@@ -38,8 +38,6 @@ env:
   VERSION: ${{ inputs.version }}
   IMAGE: ghcr.io/${{ github.repository }}/${{ inputs.image == 'blog' && 'blog' || 'debian-bootc-sealed' }}
   DIR: ${{ inputs.image == 'blog' && 'images/blog' || 'examples/sealed-demo' }}
-  # What otary builds, before it's sealed.
-  UNSEALED: ${{ inputs.image == 'blog' && 'blog-unsealed' || 'demo-unsealed' }}
   # Where hosts installed from the disk get their updates.
   TARGET: ${{ inputs.image == 'blog' && 'us-west1-docker.pkg.dev/fcuny-blog/os/blog' || format('ghcr.io/{0}/debian-bootc-sealed', github.repository) }}
 
@@ -88,11 +86,12 @@ jobs:
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
-      - uses: ./.github/actions/otary
-
       # Before the keys are on this machine: this runs code that it downloads.
       - name: Build
-        run: otary build "$UNSEALED" --release-arg IMAGE_VERSION="$VERSION" --tag "localhost/$UNSEALED:v$VERSION"
+        run: |
+          scripts/bootc/build-image images/base localhost/base --build-arg VARIANT=no-initramfs
+          scripts/bootc/build-image "$DIR" localhost/unsealed --build-arg BASE=localhost/base \
+              --build-arg IMAGE_VERSION="$VERSION"
 
       # The keys go to the build as secrets, which no image layer keeps,
       # through files only this user can read, removed when the step ends.
@@ -105,7 +104,7 @@ jobs:
           trap 'rm -f "$key" "$pcr_key"' EXIT
           printf '%s\n' "$SECUREBOOT_KEY" > "$key"
           printf '%s\n' "$PCR_SIGNING_KEY" > "$pcr_key"
-          scripts/bootc/seal "localhost/$UNSEALED:v$VERSION" "$DIR" "$IMAGE:v$VERSION-${{ matrix.arch }}" "$key" "$pcr_key"
+          scripts/bootc/seal localhost/unsealed "$DIR" "$IMAGE:v$VERSION-${{ matrix.arch }}" "$key" "$pcr_key"
 
       - name: Push
         env:
@@ -164,7 +163,7 @@ jobs:
       attestations: write
     uses: ./.github/workflows/bootc-sbom.yml
     with:
-      name: ${{ inputs.image == 'blog' && 'blog' || 'demo' }}
+      name: ${{ inputs.image }}
       image: ${{ needs.publish.outputs.image }}
       digests: ${{ needs.publish.outputs.digests }}
 

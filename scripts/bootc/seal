@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# seal IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY: seal IMAGE, a bootc image that otary built (demo-unsealed or
-# blog-unsealed), as TAG (sealing/Containerfile). DIR holds the public halves of the two private keys,
-# secureboot.crt and pcr-signing.pem. otary can't do this: its hash doesn't cover the keys.
+# seal IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY: seal IMAGE, a bootc image without an initramfs of its own, as
+# TAG (sealing/Containerfile). DIR holds the public halves of the two private keys, secureboot.crt and
+# pcr-signing.pem.
 # Runs podman and jq on Linux, on a machine of the image's architecture.
 set -eu
 [ $# -eq 5 ] || { echo "usage: $0 IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY" >&2; exit 2; }
