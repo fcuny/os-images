@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 // Command image builds, seals and installs the bootc images, and writes their SBOMs. It runs podman on Linux,
-// on a machine of the image's architecture. Run it from this repository.
+// on a machine of the image's architecture. The ones that run in an image (commands.go) are compiled with Go. Run
+// it from this repository.
 //
 //	image build DIR TAG [OPTION...]
 //	image seal IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"fcuny.net/os-images/internal/repo"
@@ -48,13 +50,17 @@ func image(ctx context.Context, command run.Func, stdout io.Writer, args []strin
 		if err != nil {
 			return err
 		}
-		return command(ctx, stdout, "podman", buildArgs(root, args[0], args[1], args[2:])...)
+		return withCommands(ctx, command, root, args[0], func(options []string) error {
+			return command(ctx, stdout, "podman", buildArgs(root, args[0], args[1], append(options, args[2:]...))...)
+		})
 	case name == "seal" && len(args) == 5:
 		root, err := repo.Root()
 		if err != nil {
 			return err
 		}
-		return command(ctx, stdout, "podman", sealArgs(root, args[0], args[1], args[2], args[3], args[4])...)
+		return withCommands(ctx, command, root, filepath.Join(root, "sealing"), func(options []string) error {
+			return command(ctx, stdout, "podman", sealArgs(root, args[0], args[1], args[2], args[3], args[4], options)...)
+		})
 	case name == "install" && len(args) == 3:
 		return install(ctx, command, stdout, args[0], args[1], args[2])
 	case name == "sbom" && len(args) == 1:

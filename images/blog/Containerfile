@@ -31,7 +31,6 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 # whatever number is free: /var keeps its files from one image to the next.
 # media-types tells Caddy the content type of less common files.
 # systemd-container brings systemd-sysupdate, which downloads the website.
-# server-update asks the website's server for a page with curl.
 COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
 ARG CADDY_SHA256
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
@@ -41,17 +40,19 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     systemd-sysusers blog.conf && \
     export APT_CONFIG=/run/apt/apt.conf && \
     apt-get update -q && \
-    apt-get install -y -q /run/caddy/caddy.deb curl media-types systemd-container && \
+    apt-get install -y -q /run/caddy/caddy.deb media-types systemd-container && \
     rm -rf /var/lib/apt /var/cache/* /var/log/* /var/lib/caddy /usr/share/caddy
 
 COPY rootfs/ /
+# cmd/blog-update and cmd/blog-status, which `image build` compiles.
+COPY --from=commands blog-update blog-status /usr/libexec/blog/
 # The certificate of the key that signs the website's images. fcuny.net's CI
 # holds the key. The test replaces it with a throwaway one. systemd trusts every certificate in
 # verity.d for any image, so this key could also sign an extension for /usr.
-# Only site-update downloads images, and only for Caddy's mount.
+# Only blog-update downloads images, and only for Caddy's mount.
 COPY site-signing.crt /usr/lib/verity.d/site.crt
 # The same for the static sites that have their own images, whose keys are in
-# the CI of their repositories. image-update checks which site an image is for.
+# the CI of their repositories. blog-update checks which site an image is for.
 COPY cheeseboard-signing.crt /usr/lib/verity.d/cheeseboard.crt
 COPY cpuids-signing.crt /usr/lib/verity.d/cpuids.crt
 # Where Caddy's service mounts them.

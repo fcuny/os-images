@@ -11,9 +11,11 @@
 #
 # The TPM releases the key to /var only to a UKI whose boot measurements the
 # PCR key signed. Both private keys are build secrets. KEYS is the directory
-# with their public halves, secureboot.crt and pcr-signing.pem:
+# with their public halves, secureboot.crt and pcr-signing.pem. DIR has cmd/repart-var, compiled.
+# `image seal` does all of it:
 #   podman build --build-arg BASE=IMAGE \
 #       --build-context keys=KEYS --build-context apt=images/apt \
+#       --build-context commands=DIR \
 #       --secret id=secureboot_key,src=KEY --secret id=pcr_key,src=PCRKEY sealing
 
 ARG BASE
@@ -40,6 +42,7 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 # itself out of the layer. Its time is then different in the build and in the
 # pulled image, and so is the digest, and bootc refuses to install the image.
 COPY rootfs/ /
+COPY --from=commands repart-var /usr/libexec/sealing/
 
 # The signing tools stay out of the host image.
 FROM rootfs AS tools

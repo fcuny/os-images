@@ -12,8 +12,8 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 
 The website ships as a disk image, signed with its own key: an erofs partition with the files, its dm-verity hashes, and a signature of their root hash. `site-image pack` ([`cmd/site-image`](../../cmd/site-image/main.go)) builds one. The image puts the key's certificate, `site-signing.crt`, in `/usr/lib/verity.d`. The key itself is a secret of fcuny.net's CI, which builds, signs and uploads the site to the `fcuny-blog-site` bucket. The test replaces the certificate with a throwaway one.
 
-- **Download:** `site-update.timer` runs `site-update.service` every five minutes. It calls `systemd-sysupdate`, which downloads the newest `site_VERSION.raw` listed in the bucket's `SHA256SUMS` into `/var/lib/blog/site` (`sysupdate.site.d/10-site.transfer`).
-- **Check:** `site-update` mounts the new image with an image policy that requires a signature. If systemd refuses it, the image is deleted and Caddy keeps the one it has.
+- **Download:** `site-update.timer` runs `site-update.service` every five minutes. It runs `blog-update site` ([`cmd/blog-update`](../../cmd/blog-update/main.go)), which calls `systemd-sysupdate`. That downloads the newest `site_VERSION.raw` listed in the bucket's `SHA256SUMS` into `/var/lib/blog/site` (`sysupdate.site.d/10-site.transfer`).
+- **Check:** `blog-update` mounts the new image with an image policy that requires a signature. If systemd refuses it, the image is deleted and Caddy keeps the one it has.
 - **Swap:** `systemctl mount-image` replaces the site in Caddy's own mount namespace, without a restart. `current.raw` points to the image Caddy mounts when it starts. Without an image, Caddy serves the placeholder page.
 
 Only Caddy sees the site, in `/usr/share/blog`. The rest of the machine sees the placeholder, so the site can't change its programs or configuration.
@@ -41,7 +41,7 @@ The website can also come as a program that serves it, in an image signed with t
 A new site needs a key ([SETUP.md](SETUP.md)), its certificate here, `sysupdate.NAME.d`, a link to the timer, a mount in `caddy.service.d/20-site.conf`, its directory in the `Containerfile`, and a line in the `Caddyfile`.
 
 Known limits:
-- **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. A key matters only where its repository can write: cheeseboard and cpuids can each write only to their own directory of the bucket, and `image-update` checks which site an image is for. fcuny.net can write to all of it. The kernel also trusts the Secure Boot key for these signatures.
+- **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. A key matters only where its repository can write: cheeseboard and cpuids can each write only to their own directory of the bucket, and `blog-update` checks which site an image is for. fcuny.net can write to all of it. The kernel also trusts the Secure Boot key for these signatures.
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
 

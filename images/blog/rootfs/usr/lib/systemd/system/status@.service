@@ -5,7 +5,7 @@ Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=/usr/libexec/blog/status
+ExecStart=/usr/libexec/blog/blog-status
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
