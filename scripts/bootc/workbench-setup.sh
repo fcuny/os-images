@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # Runs inside the workbench VM, as its command (see scripts/bootc/workbench).
 set -euo pipefail
-dnf -y -q install podman skopeo jq openssh-server e2fsprogs systemd-udev >/dev/null 2>&1
+dnf -y -q install podman skopeo openssh-server e2fsprogs systemd-udev >/dev/null 2>&1
 # bootc install reads partitions through udev, and checks /run/udev against the host's.
 /usr/lib/systemd/systemd-udevd --daemon
 udevadm trigger && udevadm settle
@@ -25,7 +25,7 @@ events_logger = "file"
 CONF
 # A registry for the images: installs and updates pull from it. c2vm's kernel
 # has no nftables for podman's own network, so containers use the host's.
-podman run -d -q --name registry --network=host "$(jq -er '"\(.image)@\(.digest)"' /pins/registry.json)" >/dev/null
+podman run -d -q --name registry --network=host docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 
 cat > /usr/local/bin/bootc-build-image <<'BUILD'
 #!/bin/bash
@@ -33,7 +33,7 @@ cat > /usr/local/bin/bootc-build-image <<'BUILD'
 set -euo pipefail
 v=$1 reg=$2 img=$2/debian-bootc
 rm -rf /work/repo && mkdir -p /work/repo/images /work/repo/scripts
-cp -a /src /work/repo/images/base && cp -a /pins /work/repo/pins && cp -a /scripts /work/repo/scripts/bootc
+cp -a /src /work/repo/images/base && cp -a /scripts /work/repo/scripts/bootc
 start=$(date +%s)
 /work/repo/scripts/bootc/build-image /work/repo/images/base "$img:v$v" --network=host -t "$img:latest" \
     --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" > "/out/bootc-build-v$v.log" 2>&1 ||

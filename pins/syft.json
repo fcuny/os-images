@@ -1,6 +1,0 @@
-{
-  "type": "image",
-  "image": "ghcr.io/anchore/syft",
-  "tag": "v1.58.0",
-  "digest": "sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03"
-}

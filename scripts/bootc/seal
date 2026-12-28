@@ -3,13 +3,12 @@
 # seal IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY: seal IMAGE, a bootc image without an initramfs of its own, as
 # TAG (sealing/Containerfile). DIR holds the public halves of the two private keys, secureboot.crt and
 # pcr-signing.pem.
-# Runs podman and jq on Linux, on a machine of the image's architecture.
+# Runs podman on Linux, on a machine of the image's architecture.
 set -eu
 [ $# -eq 5 ] || { echo "usage: $0 IMAGE DIR TAG SECUREBOOT_KEY PCR_KEY" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
 # The Containerfile removes /etc/hostname, which podman bind-mounts into RUN steps unless told not to.
 podman build --no-hostname --no-hosts --build-arg BASE="$1" \
-    --build-arg SNAPSHOT="$(jq -er .date "$root/pins/debian-packages.json")" \
     --build-context keys="$2" --build-context scripts="$root/scripts/bootc" \
     --secret id=secureboot_key,src="$4" --secret id=pcr_key,src="$5" \
     -t "$3" "$root/sealing"

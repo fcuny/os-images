@@ -3,17 +3,18 @@
 # Caddy, a read-only /etc and no sshd. sealing/Containerfile seals it
 # (scripts/bootc/seal).
 
-# scripts/bootc/build-image passes the version and the checksum in
-# pins/caddy.json. BASE is images/base, without its initramfs.
+# images/base, without its initramfs.
 ARG BASE
+# Caddy's own package: Debian's is several security fixes behind. Renovate
+# updates it (renovate.json). README.md says what to check before merging that.
+ARG CADDY_VERSION=v2.11.9
+ARG CADDY_SHA256=bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb
 
-# Caddy's own package: Debian's is several security fixes behind. README.md
-# says what to check before an update.
 # The checksum is checked before the install below: ADD --checksum needs a newer
 # podman than Ubuntu 24.04's.
 FROM scratch AS caddy
 ARG CADDY_VERSION
-ADD https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.deb /caddy.deb
+ADD https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_amd64.deb /caddy.deb
 
 FROM ${BASE}
 # The build has no terminal: debconf uses its noninteractive frontend instead
@@ -33,8 +34,6 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
 # server-update asks the website's server for a page with curl.
 COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
 ARG CADDY_SHA256
-# The date of the packages (scripts/bootc/apt-install).
-ARG SNAPSHOT
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=caddy,target=/run/caddy \
     --mount=type=bind,from=scripts,target=/run/scripts \

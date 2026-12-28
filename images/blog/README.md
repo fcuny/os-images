@@ -76,17 +76,17 @@ To recover from a bad update, delete the VM and run `gce-vm` again with a good v
 
 ## Updating Caddy
 
-`pins/caddy.json` has Caddy's version and the checksum of its package. The checksum only proves that every build gets the same package. Before you merge an update, check that Caddy's release workflow signed it:
+The `Containerfile` has Caddy's version and the checksum of its package. The checksum only proves that every build gets the same package. Before you merge an update, check that Caddy's release workflow signed it:
 
 ```sh
-version=$(jq -r '.files.amd64.tag | ltrimstr("v")' pins/caddy.json)
+version=$(sed -n 's/^ARG CADDY_VERSION=v//p' images/blog/Containerfile)
 deb=caddy_${version}_linux_amd64.deb
 curl -fsSL --remote-name-all "https://github.com/caddyserver/caddy/releases/download/v$version/$deb"{,.sig,.pem}
 base64 -d < "$deb.pem" > caddy.pem
 cosign verify-blob --certificate caddy.pem --signature "$deb.sig" \
     --certificate-identity "https://github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/v$version" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com "$deb"
-echo "$(jq -r .files.amd64.sha256 pins/caddy.json)  $deb" | shasum -a 256 -c
+echo "$(sed -n 's/^ARG CADDY_SHA256=//p' images/blog/Containerfile)  $deb" | shasum -a 256 -c
 ```
 
 ## Tests

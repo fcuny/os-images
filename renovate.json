@@ -1,15 +1,48 @@
 {
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Every update waits for Saturday, UTC.",
+  "extends": [":dependencyDashboard"],
+  "timezone": "Etc/UTC",
+  "schedule": ["* * * * 6"],
+  "updateNotScheduled": false,
+  "prHourlyLimit": 0,
   "customManagers": [
     {
-      "customType": "jsonata",
-      "fileFormat": "json",
-      "managerFilePatterns": ["/^pins/[^/]+\\.json$/"],
-      "matchStrings": [
-        "$[type='git'].{\"datasource\": \"git-tags\", \"depName\": url, \"packageName\": url, \"currentValue\": tag, \"currentDigest\": commit, \"versioning\": versioning}",
-        "$[type='image'].{\"datasource\": \"docker\", \"depName\": image, \"packageName\": image, \"currentValue\": tag, \"currentDigest\": digest, \"versioning\": versioning}",
-        "$[type='release'].$each(files, function($f) { {\"datasource\": \"github-release-attachments\", \"depName\": repo, \"packageName\": repo, \"currentValue\": $f.tag, \"currentDigest\": $f.sha256, \"versioning\": versioning} })",
-        "$[type='snapshot'].{\"datasource\": \"custom.snapshot\", \"depName\": url, \"packageName\": url, \"currentValue\": date, \"versioning\": \"regex:^(?<major>\\\\d{8})T\\\\d{6}Z$\"}"
-      ]
+      "customType": "regex",
+      "description": "Images that scripts and actions run. Renovate finds the ones in Containerfiles by itself.",
+      "managerFilePatterns": ["/^scripts/", "/^\\.github/actions/"],
+      "matchStrings": ["(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9/._-]+):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^images/base/Containerfile$/"],
+      "matchStrings": ["ARG BOOTC_VERSION=(?<currentValue>\\S+)\\nARG BOOTC_COMMIT=(?<currentDigest>[a-f0-9]{40})"],
+      "datasourceTemplate": "git-tags",
+      "depNameTemplate": "bootc-dev/bootc",
+      "packageNameTemplate": "https://github.com/bootc-dev/bootc"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^images/base/Containerfile$/"],
+      "matchStrings": ["ARG AUDITABLE_VERSION_\\w+=(?<currentValue>\\S+)\\nARG AUDITABLE_SHA256_\\w+=(?<currentDigest>[a-f0-9]{64})"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "rust-secure-code/cargo-auditable"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^images/blog/Containerfile$/"],
+      "matchStrings": ["ARG CADDY_VERSION=(?<currentValue>\\S+)\\nARG CADDY_SHA256=(?<currentDigest>[a-f0-9]{64})"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "caddyserver/caddy"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/bootc/apt-install$/"],
+      "matchStrings": ["snapshot=(?<currentValue>\\d{8}T\\d{6}Z)"],
+      "datasourceTemplate": "custom.snapshot",
+      "depNameTemplate": "https://snapshot.debian.org/archive/debian",
+      "versioningTemplate": "regex:^(?<major>\\d{8})T\\d{6}Z$"
     }
   ],
   "customDatasources": {
@@ -21,15 +54,13 @@
   "packageRules": [
     {
       "matchDatasources": ["custom.snapshot"],
-      "minimumReleaseAge": "1 day",
-      "schedule": ["* 0-3 * * 1"]
+      "minimumReleaseAge": "1 day"
     },
     {
       "description": "One pull request for both: if the image is newer than the packages, some don't install.",
       "groupName": "Debian",
       "matchPackageNames": ["docker.io/library/debian", "https://snapshot.debian.org/archive/debian"],
-      "separateMajorMinor": false,
-      "schedule": ["* 0-3 * * 1"]
+      "separateMajorMinor": false
     }
   ]
 }

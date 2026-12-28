@@ -11,9 +11,8 @@
 #
 # The TPM releases the key to /var only to a UKI whose boot measurements the
 # PCR key signed. Both private keys are build secrets. KEYS is the directory
-# with their public halves, secureboot.crt and pcr-signing.pem. DATE is the date
-# of Debian's packages (scripts/bootc/apt-install):
-#   podman build --build-arg BASE=IMAGE --build-arg SNAPSHOT=DATE \
+# with their public halves, secureboot.crt and pcr-signing.pem:
+#   podman build --build-arg BASE=IMAGE \
 #       --build-context keys=KEYS --build-context scripts=scripts/bootc \
 #       --secret id=secureboot_key,src=KEY --secret id=pcr_key,src=PCRKEY sealing
 
@@ -23,7 +22,6 @@ FROM ${BASE} AS rootfs
 # The build has no terminal: debconf uses its noninteractive frontend instead
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
-ARG SNAPSHOT
 # systemd-tpm measures the boot phases into PCR 11, from the initramfs on, and
 # brings the TPM libraries that systemd loads when it needs them.
 # systemd-repart and systemd-cryptsetup make and unlock the encrypted /var.
@@ -45,7 +43,6 @@ COPY rootfs/ /
 FROM rootfs AS tools
 # Again for this stage: an ARG ends with its stage.
 ARG DEBIAN_FRONTEND=noninteractive
-ARG SNAPSHOT
 RUN --mount=type=bind,from=scripts,target=/run/scripts \
     /run/scripts/apt-install --no-install-recommends systemd-ukify sbsigntool
 
