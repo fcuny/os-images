@@ -5,6 +5,6 @@ dir=$(dirname "$0")
 t=${1:-180}; s=$(date +%s)
 until "$dir/vm-ssh" true 2>/dev/null; do
     sleep 2
-    [ $(( $(date +%s) - s )) -lt "$t" ] || { echo "no SSH after ${t}s, see .state/vm/console.log" >&2; exit 1; }
+    [ $(( $(date +%s) - s )) -lt "$t" ] || { echo "no SSH after ${t}s, see .state/bootc-vm/console.log" >&2; exit 1; }
 done
 echo "SSH up after $(( $(date +%s) - s ))s"

@@ -1,4 +1,0 @@
-enable systemd-networkd.service
-enable systemd-resolved.service
-enable sshd.service
-enable systemd-networkd-wait-online.service

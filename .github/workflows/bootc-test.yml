@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Build, seal and install the demo and the blog image, with throwaway keys, and
-# boot them with Secure Boot and a TPM on amd64 (scripts/bootc/test-sealed).
+# Build, seal and install the blog image, with throwaway keys, and boot it with
+# Secure Boot and a TPM (scripts/bootc/test-sealed). On arm64, build the bootc
+# image, which runs bootc's lints.
 #
 # The compiled bootc is cached. A pull request can read main's cache, but not
 # another pull request's, so this also runs on main. The workflows that publish
@@ -14,7 +15,6 @@ on:
     paths:
       - images/base/**
       - images/blog/**
-      - examples/sealed-demo/**
       - sealing/**
       - scripts/blog/**
       - scripts/bootc/apt-install
@@ -30,7 +30,6 @@ on:
     paths:
       - images/base/**
       - images/blog/**
-      - examples/sealed-demo/**
       - sealing/**
       - scripts/blog/**
       - scripts/bootc/apt-install
@@ -63,19 +62,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: examples/sealed-demo
-            name: sealed-demo
+          # The blog runs on an x86 machine.
+          - name: blog
+            arch: amd64
+            runner: ubuntu-26.04
+          # GitHub's arm64 runners have no KVM, so this one only builds.
+          - name: base
             arch: arm64
             runner: ubuntu-26.04-arm
-          - image: examples/sealed-demo
-            name: sealed-demo
-            arch: amd64
-            runner: ubuntu-26.04
-          # The blog runs on an x86 machine.
-          - image: images/blog
-            name: blog
-            arch: amd64
-            runner: ubuntu-26.04
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.name }} (${{ matrix.arch }})
     timeout-minutes: 40
@@ -87,7 +81,7 @@ jobs:
           persist-credentials: false
 
       - name: Install qemu, the firmware and a software TPM
-        if: matrix.arch == 'amd64'
+        if: matrix.name == 'blog'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf swtpm python3-virt-firmware
@@ -120,17 +114,22 @@ jobs:
               sudo chmod a+r "$TAR"
           fi
 
+      - name: Build the bootc image
+        if: matrix.name == 'base'
+        run: sudo scripts/bootc/build-image images/base localhost/base --build-arg BOOTC_FROM="$BOOTC_FROM"
+
       - name: Test
-        run: sudo BOOTC_FROM="$BOOTC_FROM" scripts/bootc/test-sealed ${{ matrix.image }} "$RUNNER_TEMP/out"
+        if: matrix.name == 'blog'
+        run: sudo BOOTC_FROM="$BOOTC_FROM" scripts/bootc/test-sealed "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE
-        if: matrix.arch == 'amd64'
+        if: matrix.name == 'blog'
         run: sudo tar --format=oldgnu -Sczf "$RUNNER_TEMP/disk.tar.gz" -C "$RUNNER_TEMP/out" disk.raw
 
       # The private halves of the keys are gone with the test: this disk never gets an update.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.arch == 'amd64'
+        if: matrix.name == 'blog'
         with:
           name: ${{ matrix.name }}-test-amd64
           path: |
@@ -140,7 +139,7 @@ jobs:
           compression-level: 0
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && matrix.name == 'blog'
         with:
           name: logs-${{ matrix.name }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/out/*.log
