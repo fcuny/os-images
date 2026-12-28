@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# build-image DIR TAG [OPTIONS...]: build the bootc image in DIR as TAG, with the versions in pins/. OPTIONS
+# go to podman build. Every image gets every pin, and podman warns about the ones that it doesn't use.
+# Runs podman and jq on Linux, on a machine of the image's architecture.
+set -euo pipefail
+[ $# -ge 2 ] || { echo "usage: $0 DIR TAG [OPTIONS...]" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/../.." && pwd)
+dir=$1 tag=$2
+shift 2
+args=()
+pin() { # ARG PIN FILTER: give ARG what FILTER finds in the pin
+    local value
+    value=$(jq -er "$3" "$root/pins/$2.json") || { echo "no $1 in pins/$2.json" >&2; exit 1; }
+    args+=(--build-arg "$1=$value")
+}
+image='select(.image and .digest) | "\(.image)@\(.digest)"'
+pin DEBIAN debian "$image"
+pin RUST rust "$image"
+pin BOOTC_VERSION bootc .tag
+pin BOOTC_COMMIT bootc .commit
+pin AUDITABLE_VERSION cargo-auditable '[.files[].tag] | unique | select(length == 1)[0]'
+pin AUDITABLE_SHA256_AMD64 cargo-auditable .files.amd64.sha256
+pin AUDITABLE_SHA256_ARM64 cargo-auditable .files.arm64.sha256
+pin CADDY_VERSION caddy '.files.amd64.tag | ltrimstr("v")'
+pin CADDY_SHA256 caddy .files.amd64.sha256
+pin SNAPSHOT debian-packages .date
+# The Containerfiles remove /etc/hostname, which podman bind-mounts into RUN steps unless told not to.
+podman build --no-hostname --no-hosts "${args[@]}" --build-context scripts="$root/scripts/bootc" "$@" -t "$tag" "$dir"

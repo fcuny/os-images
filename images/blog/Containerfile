@@ -3,8 +3,8 @@
 # Caddy, a read-only /etc and no sshd. sealing/Containerfile seals it
 # (scripts/bootc/seal).
 
-# otary.toml gives the args without a default: the base image, and the version
-# and checksum in pins/caddy.json.
+# scripts/bootc/build-image passes the version and the checksum in
+# pins/caddy.json. BASE is images/base, without its initramfs.
 ARG BASE
 
 # Caddy's own package: Debian's is several security fixes behind. README.md

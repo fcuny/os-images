@@ -2,8 +2,8 @@
 # Write the SBOM (software bill of materials) of each image that a workflow has just published, and sign it.
 # The workflows that publish images call this one.
 #
-# The SBOM has what Syft finds in the image, and the pins of this commit (otary sbom). GitHub keeps the signed
-# copy, for the image's digest. README.md says how to read it.
+# The SBOM has what Syft finds in the image (scripts/bootc/sbom). GitHub keeps the signed copy, for the image's
+# digest. README.md says how to read it.
 #
 # Syft reads the image in a job that can't write or sign anything. The one that signs only runs GitHub's own
 # actions.
@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       name:
-        description: The image in otary.toml
+        description: A name for the files, such as blog
         type: string
         required: true
       image:
@@ -41,16 +41,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/otary
-
       # Syft doesn't run the image, so this machine can have another architecture.
       - name: Write the SBOM
         env:
-          NAME: ${{ inputs.name }}
           IMAGE: ${{ inputs.image }}@${{ matrix.digest }}
         run: |
           podman pull -q "$IMAGE"
-          otary sbom "$NAME" --image "$IMAGE" > "$RUNNER_TEMP/sbom.spdx.json"
+          scripts/bootc/sbom "$IMAGE" > "$RUNNER_TEMP/sbom.spdx.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

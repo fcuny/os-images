@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # test-sealed DIR OUT: build the bootc image and the image in DIR on top of it, seal it with throwaway keys,
 # install it on a disk, and boot it in qemu with Secure Boot and a TPM. DIR is examples/sealed-demo or
-# images/blog. Runs as root on Linux, with otary and jq (see .github/workflows/bootc-test.yml).
+# images/blog. Runs as root on Linux, with podman and jq (see .github/workflows/bootc-test.yml).
 #
 # The VM looks like an e2-micro: 1 GB of memory, a virtio-scsi disk. The test checks that
 # - Secure Boot is on with our key, /var is encrypted, and no unit failed
@@ -23,16 +23,12 @@
 #
 # OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 #
-# Compiling bootc takes most of the time. otary skips it if podman already has the image, so the workflow
-# caches it.
+# Compiling bootc takes most of the time. BOOTC_FROM names an image that already has the result (build-image
+# images/base IMAGE --target builder), which the workflow caches. The caller decides when it's too old.
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 DIR OUT" >&2; exit 2; }
 name=$(basename "$1")
-case $name in
-    sealed-demo) unsealed=demo-unsealed ;;
-    blog) unsealed=blog-unsealed ;;
-    *) echo "no checks for $name" >&2; exit 2 ;;
-esac
+case $name in sealed-demo|blog) ;; *) echo "no checks for $name" >&2; exit 2;; esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd)
 work=$(mktemp -d)
@@ -162,13 +158,16 @@ fi
 
 # The image that boots by itself isn't booted here. This checks that it builds and passes bootc's lints.
 step "Building the base, with and without its initramfs"
-otary build -C "$root" base base-bootable 2> "$out/build-base.log" ||
-    { tail -40 "$out/build-base.log" >&2; fail "building the base"; }
+for variant in no-initramfs bootable; do
+    "$root/scripts/bootc/build-image" "$root/images/base" "localhost/base-$variant" --build-arg VARIANT="$variant" \
+        --build-arg BOOTC_FROM="${BOOTC_FROM:-builder}" > "$out/build-base-$variant.log" 2>&1 ||
+        { tail -40 "$out/build-base-$variant.log" >&2; fail "building the base"; }
+done
 
 build() { # VERSION
     step "Building version $1"
-    otary build -C "$repo" "$unsealed" --release-arg IMAGE_VERSION="$1" --tag "$image-unsealed:v$1" \
-        2> "$out/build-v$1.log" || { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
+    "$root/scripts/bootc/build-image" "$image_dir" "$image-unsealed:v$1" --build-arg BASE=localhost/base-no-initramfs \
+        --build-arg IMAGE_VERSION="$1" > "$out/build-v$1.log" 2>&1 || { tail -40 "$out/build-v$1.log" >&2; fail "building version $1"; }
     step "Sealing version $1"
     "$root/scripts/bootc/seal" "$image-unsealed:v$1" "$image_dir" "$image:v$1" "$work/ours.key" "$work/pcr.key" \
         > "$out/seal-v$1.log" 2>&1 || { tail -40 "$out/seal-v$1.log" >&2; fail "sealing version $1"; }
@@ -176,11 +175,11 @@ build() { # VERSION
 
 build 1
 step "Writing the SBOM of version 1"
-otary sbom -C "$root" "${unsealed%-unsealed}" --image "$image:v1" > "$out/sbom.spdx.json" 2> "$out/sbom.log" ||
+"$root/scripts/bootc/sbom" "$image:v1" > "$out/sbom.spdx.json" 2> "$out/sbom.log" ||
     { tail -40 "$out/sbom.log" >&2; fail "writing the SBOM"; }
-# A package of Debian, a crate in the compiled bootc, and bootc's pin.
-for package in systemd bootc-lib "bootc $(jq -er .tag "$root/pins/bootc.json")"; do
-    jq -e --arg package "$package" 'any(.packages[]; $package == (.name, "\(.name) \(.versionInfo)"))' \
+# A package of Debian, and a crate in the compiled bootc.
+for package in systemd bootc-lib; do
+    jq -e --arg package "$package" 'any(.packages[]; .name == $package)' \
         "$out/sbom.spdx.json" > /dev/null || fail "the SBOM doesn't have $package"
 done
 step "Installing version 1"

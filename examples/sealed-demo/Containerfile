@@ -4,7 +4,7 @@
 # sealing/Containerfile seals it, with the keys whose public halves are here
 # (scripts/bootc/seal).
 
-# otary.toml says which image this is.
+# images/base, without its initramfs.
 ARG BASE
 FROM ${BASE}
 COPY rootfs/ /
