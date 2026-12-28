@@ -9,6 +9,8 @@ current=$dir/current.raw
 check=/run/blog/site-check
 
 /usr/lib/systemd/systemd-sysupdate --component=site update
+# The status page shows what the last check refused.
+rm -f "$dir/refused"
 
 # Newest first. sysupdate names them site_VERSION.raw.
 for image in $(find "$dir" -maxdepth 1 -name 'site_*.raw' | sort -rV); do
@@ -18,15 +20,17 @@ for image in $(find "$dir" -maxdepth 1 -name 'site_*.raw' | sort -rV); do
         systemd-dissect --umount --rmdir "$check"
     else
         echo "Refusing $image: its signature doesn't check out." >&2
+        echo "$(basename "$image"): its signature doesn't check out" > "$dir/refused"
         rm -f "$image"
         continue
     fi
-    ln -sfn "$image" "$current.new" && mv -T "$current.new" "$current"
     # A stopped Caddy picks it up when it starts. A running one gets it in place
     # of the old one, without a restart: requests keep being answered.
     if systemctl -q is-active caddy.service; then
         systemctl mount-image --read-only caddy.service "$image" /usr/share/blog
     fi
+    # After the swap, so that one that fails is tried again.
+    ln -sfn "$image" "$current.new" && mv -T "$current.new" "$current"
     echo "Serving $(basename "$image")."
     exit 0
 done

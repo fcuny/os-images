@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# status: print what runs on the blog's VM, and what its last update checks found. It asks the VM's status page
+# (images/blog: status.socket) through Google's IAP tunnel, as the account that gcloud is logged in with.
+# PORT picks the local end of the tunnel.
+set -eu
+export BLOG=1
+. "$(dirname "$0")/../gce-env"
+port=${PORT:-18081}
+log=$(mktemp)
+gcloud compute start-iap-tunnel blog 8081 --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
+    --local-host-port "localhost:$port" > "$log" 2>&1 &
+tunnel=$!
+trap 'kill "$tunnel" 2>/dev/null || true; rm -f "$log"' EXIT
+tries=0
+until grep -q 'Listening on port' "$log"; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 60 ] || ! kill -0 "$tunnel" 2>/dev/null; then
+        cat "$log" >&2
+        echo "status: no tunnel to the VM" >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+curl -fsS --max-time 30 "http://localhost:$port/"

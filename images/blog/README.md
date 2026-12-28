@@ -53,6 +53,19 @@ The **bootc sealed image** workflow publishes it to `ghcr.io/fcuny/os-images/blo
 gh workflow run bootc-sealed-image.yml -f version=4
 ```
 
+## What runs on the machine
+
+Nobody can log in, so the machine says what runs on it on a private page, on port 8081:
+
+```sh
+scripts/blog/status
+```
+
+It prints the OS version, what failed, and for the site, the server and each static site: the version, the last update check and its result, and the image that this check refused, if any. A refused image is a sign that something is wrong with what a repository publishes, or that somebody else published it.
+
+- **Who can ask:** only accounts of the Google Cloud project that can use its tunnels. The script opens one with Google's Identity-Aware Proxy (IAP), which checks the account. The firewall lets in port 8081 only from the addresses that these tunnels come from, and so does `status.socket`.
+- **Nothing runs between two requests:** systemd holds the port, and starts `status@.service` for each one. It runs as its own user, which can read what systemd knows but can't change anything, and has no network.
+
 ## OS updates
 
 `os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The site is down for as long as the reboot takes. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
@@ -63,7 +76,7 @@ A bad update isn't rolled back: the machine is recreated from a good image.
 
 [SETUP.md](SETUP.md) has the commands that created the project, network, buckets, registry, CI access and keys.
 
-The blog runs on an e2-micro in its own project, `fcuny-blog`. It has two reserved external addresses, `blog-ipv4` and `blog-ipv6`, in the subnet `blog-dual` of the network `blog`, whose firewall rules let in ports 80 and 443, and ICMP. Its names, `fcuny.net` and `vm.fcuny.net`, have A and AAAA records on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. The publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy: ghcr.io has no IPv6 address, and the VM once had nothing else.
+The blog runs on an e2-micro in its own project, `fcuny-blog`. It has two reserved external addresses, `blog-ipv4` and `blog-ipv6`, in the subnet `blog-dual` of the network `blog`, whose firewall rules let in ports 80 and 443, and ICMP, from anywhere, and port 8081 from Google's tunnels. It has no service account, so a program on it can't use Google Cloud's API. Its names, `fcuny.net` and `vm.fcuny.net`, have A and AAAA records on Cloudflare, without Cloudflare's proxy: TLS ends on the machine. The publishing workflow also pushes the image to Artifact Registry (`us-west1-docker.pkg.dev/fcuny-blog/os/blog`), and the disk it installs tracks that copy: ghcr.io has no IPv6 address, and the VM once had nothing else.
 
 `BLOG=1` points the GCE scripts at that project. Each takes the version of a published blog image, whose disk the workflow keeps for 7 days:
 
@@ -91,7 +104,7 @@ echo "$(sed -n 's/^ARG CADDY_SHA256=//p' images/blog/Containerfile)  $deb" | sha
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80, 443 and 8081 are open, that the status page has the right versions and answers only the addresses of Google's tunnels, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
 
 ## Not done yet
 

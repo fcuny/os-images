@@ -6,7 +6,8 @@
 # first boot makes the encrypted /var in the space of its 20G disk past the image's 10G. The machine and its
 # disk fit GCP's free tier, which has one per month in GCE_ZONE's region. It has IPv4 and IPv6: the
 # reserved external addresses blog-ipv4 and blog-ipv6, in the subnet blog-dual, whose firewall lets in ports
-# 80 and 443 for the network tag blog. Recreating the VM (delete, then this) keeps both addresses.
+# 80 and 443 for the network tag blog, and 8081 from Google's IAP tunnel. It has no service account: nothing on it
+# uses Google Cloud's API, and the default account can edit the whole project. Recreating the VM (delete, then this) keeps both addresses.
 set -eu
 . "$(dirname "$0")/../lib.sh"
 . "$(dirname "$0")/../gce-env"
@@ -24,7 +25,7 @@ if [ -n "${BLOG:-}" ]; then
     nic=$nic,subnet=blog-dual,stack-type=IPV4_IPV6,address=$ipv4
     nic=$nic,ipv6-network-tier=PREMIUM,external-ipv6-address=$ipv6,external-ipv6-prefix-length=96
     format='value(networkInterfaces[0].accessConfigs[0].natIP,networkInterfaces[0].ipv6AccessConfigs[0].externalIpv6)'
-    set -- --tags blog
+    set -- --tags blog --no-service-account --no-scopes
 fi
 gcloud compute instances create "$vm" --project "$GCE_PROJECT" --zone "$GCE_ZONE" \
     --machine-type "$machine" --image "$image" \
