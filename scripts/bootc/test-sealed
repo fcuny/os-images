@@ -176,7 +176,7 @@ step "Installing version 1"
 
 build 2
 step "Publishing version 2"
-podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+podman run -d -q --name test-registry -p 5000:5000 docker.io/library/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586 >/dev/null
 podman push -q --tls-verify=false "$image:v2" "localhost:5000/blog:latest"
 echo "Compressed layers, in MiB:"
 skopeo inspect --tls-verify=false --format '{{range .LayersData}}{{println .Size}}{{end}}' \

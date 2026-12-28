@@ -25,7 +25,7 @@ events_logger = "file"
 CONF
 # A registry for the images: installs and updates pull from it. c2vm's kernel
 # has no nftables for podman's own network, so containers use the host's.
-podman run -d -q --name registry --network=host docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+podman run -d -q --name registry --network=host docker.io/library/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586 >/dev/null
 
 cat > /usr/local/bin/bootc-build-image <<'BUILD'
 #!/bin/bash
