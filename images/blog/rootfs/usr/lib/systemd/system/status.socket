@@ -1,4 +1,4 @@
-# What runs on this machine, for its owner: scripts/blog/status asks for it
+# What runs on this machine, for its owner: `gce status` (cmd/gce) asks for it
 # through Google's IAP tunnel, which checks who asks. Nothing runs between
 # two requests. Not public: the VPC's firewall and this unit each let in only
 # the addresses that Google's tunnels come from, which nobody else can use.

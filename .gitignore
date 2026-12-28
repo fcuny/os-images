@@ -1,4 +1,4 @@
-# Local state: the disks and certificates that gce-image makes.
+# Local state: the disks and certificates that `gce image` makes.
 /.state/
 .DS_Store
 # The mkosi image was in these two, and is gone. An old clone may still have its signing key there.

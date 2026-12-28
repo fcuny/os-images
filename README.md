@@ -7,8 +7,8 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the blog builds on | arm64, amd64 |
 | [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd | amd64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | |
-| `cmd` | The commands that build the images, in Go. Each one's `main.go` says what it does | Linux |
-| [`scripts`](scripts/README.md) | The scripts that test and run them, and what they need | |
+| `cmd` | The commands that build the images (`image`, `site-image`) and run the blog on Google Cloud (`gce`), in Go. Each one's `main.go` says what it does | Linux; `gce` also macOS |
+| [`scripts`](scripts/README.md) | The boot test, and what it needs | Linux on amd64 |
 
 The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
 
