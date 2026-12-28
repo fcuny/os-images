@@ -77,11 +77,12 @@ printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "${target%%/*}" \
 if [ "$name" = blog ]; then
     # The site key, whose certificate the image trusts, and one it doesn't. Sites 1 and 4 are signed
     # with the first, 2 isn't signed at all, and 3 is signed with the other.
-    for key in site wrong; do
+    for key in site cheeseboard cpuids wrong; do
         openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=os-images test $key/" \
             -keyout "$work/$key-signing.key" -out "$work/$key-signing.crt" 2>/dev/null
     done
-    cp "$work/site-signing.crt" "$image_dir/site-signing.crt"   # over the real one
+    # Over the real ones.
+    for key in site cheeseboard cpuids; do cp "$work/$key-signing.crt" "$image_dir/"; done
     mkdir -p "$work/sites/unsigned.d"
     for n in 1 2 3 4; do mkdir "$work/sites/$n"; echo "<p>Site $n</p>" > "$work/sites/$n/index.html"; done
     cp "$root"/scripts/blog/site.repart.d/[12]* "$work/sites/unsigned.d/"
@@ -95,6 +96,20 @@ if [ "$name" = blog ]; then
             fail "building the test server"
     done
     : > "$work/servers/4/usr/bin/site"
+    # The static sites with their own images, as SITE-VERSION. Each cheeseboard but 1 and 6 has one thing
+    # wrong: 2 is signed with a key that the image doesn't trust, 3 is cpuids under another name, 4 has a
+    # link, and 5 says it's an older version.
+    static_site() { # DIR ID VERSION
+        mkdir -p "$work/static/$1/$2/days"
+        printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' "$2" "$3" > "$work/static/$1/image-release"
+        echo "<p>$1</p>" > "$work/static/$1/$2/index.html"
+        echo "<p>$1 days</p>" > "$work/static/$1/$2/days/index.html"
+    }
+    for n in 1 2 4 6; do static_site "cheeseboard-$n" cheeseboard "$n"; done
+    static_site cheeseboard-3 cpuids 3
+    static_site cheeseboard-5 cheeseboard 1
+    ln -s /etc/passwd "$work/static/cheeseboard-4/cheeseboard/link"
+    static_site cpuids-1 cpuids 1
     # The container has no certificates: apt-install takes the host's.
     podman run --rm -v "$root/scripts/blog:/s:ro" -v "$root/scripts/bootc/apt-install:/apt-install:ro" -v "$work:/w" \
         -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
@@ -111,10 +126,16 @@ if [ "$name" = blog ]; then
         /s/site-image 2 /w/site-signing.key /w/site-signing.crt server-2.raw
         /s/site-image 4 /w/site-signing.key /w/site-signing.crt server-broken.raw
         /s/site-image 5 /w/site-signing.key /w/site-signing.crt server-5.raw
-        /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw' > "$out/sites.log" 2>&1 ||
+        /s/site-image 2 /w/wrong-signing.key /w/wrong-signing.crt server-wrong.raw
+        cd /w/static
+        for site in *; do
+            case $site in cheeseboard-2) key=wrong;; cheeseboard-3) key=cpuids;; *) key=${site%-*};; esac
+            /s/site-image "$site" "/w/$key-signing.key" "/w/$key-signing.crt" "$site.raw"
+        done' > "$out/sites.log" 2>&1 ||
         { tail -30 "$out/sites.log" >&2; fail "building the test sites"; }
     # What the VM downloads from: a stand-in for the bucket, on the host.
-    mkdir -p "$work/bucket/server"; touch "$work/bucket/SHA256SUMS" "$work/bucket/server/SHA256SUMS"
+    mkdir -p "$work/bucket"/{server,cheeseboard,cpuids}
+    touch "$work/bucket"/{,server/,cheeseboard/,cpuids/}SHA256SUMS
     python3 -m http.server -b 127.0.0.1 -d "$work/bucket" 9000 > "$out/bucket.log" 2>&1 &
     bucket_pid=$!
     # The image's transfers, pointed at it. tmpfiles writes them to /run at boot, where they win over /usr/lib.
@@ -123,7 +144,9 @@ if [ "$name" = blog ]; then
             "$image_dir/rootfs/usr/lib/$1" | grep -v '^#' | sed -z 's/\n/\\n/g')"
     }
     site_transfer=$({ transfer sysupdate.site.d/10-site.transfer
-        transfer sysupdate.server.d/10-server.transfer; } | base64 -w0)
+        transfer sysupdate.server.d/10-server.transfer
+        transfer sysupdate.cheeseboard.d/10-cheeseboard.transfer
+        transfer sysupdate.cpuids.d/10-cpuids.transfer; } | base64 -w0)
     # Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one,
     # which would check the real machine and fail.
     # The line has every name of the site, separated by commas.
@@ -395,12 +418,76 @@ if [ "$name" = blog ]; then
     # The reboot below starts it again.
     echo "Server 5" > "$work/server-page"
     expected_page=$work/server-page
+
+    step "Updating the static sites with their own images"
+    update_static() { # SITE VERSION: put that test image in the bucket, and update
+        cp "$work/static/$1-$2.raw" "$work/bucket/$1/$1_$2.raw"
+        (cd "$work/bucket/$1" && sha256sum "$1_$2.raw" > SHA256SUMS)
+        vm "systemctl reset-failed image-update@$1.service 2>/dev/null; systemctl start image-update@$1.service" ||
+            { static_log "$1"; fail "image-update@$1.service failed"; }
+    }
+    static_log() { vm "journalctl -b -u image-update@$1 -u caddy --no-pager | tail -30" >&2; }
+    get() { # PATH [CURL ARGUMENTS]
+        local path=$1; shift
+        curl -sS -k --max-time 10 --resolve "$site_name:$https_port:127.0.0.1" "$@" "https://$site_name:$https_port$path"
+    }
+    answers() { # PATH TEXT
+        local got; got=$(get "$1")
+        [ "$got" = "$2" ] || { static_log "$(cut -d/ -f2 <<< "$1")"; fail "$1 answers '$got', not '$2'"; }
+    }
+    vm 'systemctl is-active -q image-update@cheeseboard.timer image-update@cpuids.timer' ||
+        fail "the static sites' timers aren't active"
+    # Only the test updates them.
+    vm 'systemctl stop image-update@{cheeseboard,cpuids}.{timer,service}'
+    answers /cpuids/ Module   # from the server, before there is an image
+    caddy_pid=$(vm 'systemctl show -P MainPID caddy')
+    update_static cpuids 1
+    update_static cheeseboard 1
+    answers /cpuids/ "<p>cpuids-1</p>"
+    answers "/cpuids/?go-get=1" Module
+    answers /cpuids/internal Module
+    answers /cheeseboard/ "<p>cheeseboard-1</p>"
+    answers /cheeseboard/days/ "<p>cheeseboard-1 days</p>"
+    answers / "Server 5"
+    for path in /cheeseboard /cheeseboard/days; do
+        redirect=$(get "$path" -o /dev/null -w '%{http_code} %{redirect_url}')
+        [ "$redirect" = "308 https://$site_name:$https_port$path/" ] || fail "$path gives $redirect"
+    done
+    for path in /cheeseboard/image-release /image-release /cheeseboard/..%2fimage-release; do
+        [ "$(get "$path" -o /dev/null -w '%{http_code}')" = 404 ] || fail "$path isn't missing"
+    done
+    get /cheeseboard/ -o /dev/null -D "$work/headers"
+    grep -qi '^cache-control: max-age=600' "$work/headers" || fail "no Cache-Control on a static site"
+    etag=$(sed -n 's/^etag: \(.*\)\r$/\1/Ip' "$work/headers")
+    for n in 2 3 4 5; do
+        update_static cheeseboard "$n"
+        answers /cheeseboard/ "<p>cheeseboard-1</p>"
+        [ "$(vm 'cd /var/lib/blog/sites/cheeseboard && echo cheeseboard_*')" = cheeseboard_1.raw ] ||
+            fail "refused image $n wasn't deleted"
+    done
+    vm 'journalctl -b -u image-update@cheeseboard -o cat --no-pager | grep Refusing'
+    # The new site replaces the old one while Caddy keeps answering, and browsers notice.
+    rm -f "$work/stop"
+    while [ ! -e "$work/stop" ]; do get /cheeseboard/ -f || echo failed; done > "$work/load.log" 2>/dev/null &
+    load_pid=$!
+    update_static cheeseboard 6
+    sleep 1; touch "$work/stop"; wait "$load_pid"
+    echo "During the swap:"; sort "$work/load.log" | uniq -c
+    ! grep -qv '^<p>cheeseboard-[16]</p>$' "$work/load.log" || fail "requests failed while a static site changed"
+    answers /cheeseboard/ "<p>cheeseboard-6</p>"
+    [ "$(get /cheeseboard/ -H "If-None-Match: $etag")" = "<p>cheeseboard-6</p>" ] ||
+        fail "a browser with the old page keeps it"
+    [ "$(vm 'systemctl show -P MainPID caddy')" = "$caddy_pid" ] || fail "Caddy restarted for a static site"
+    vm 'systemctl stop blog-server.socket blog-server.service'
+    answers /cheeseboard/ "<p>cheeseboard-6</p>"   # without the server
+    vm 'systemctl start blog-server.socket'
 fi
 
 step "Rebooting"
 reboot_vm
 check 1
 [ "$(vm 'cat /var/lib/marker')" = kept ] || fail "/var lost its files in a reboot"
+[ "$name" != blog ] || answers /cheeseboard/ "<p>cheeseboard-6</p>"
 
 step "Updating to version 2"
 if [ "$name" = blog ]; then

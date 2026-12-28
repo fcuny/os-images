@@ -29,8 +29,19 @@ The website can also come as a program that serves it, in an image signed with t
 - **Swap:** the server restarts from the new image. Requests wait in the socket meanwhile.
 - **Rollback:** if the server doesn't answer, the previous image comes back, and the bad one isn't tried again. For a server that answers but is wrong, publish a newer image.
 
+### The static sites with their own images
+
+`fcuny.net/cheeseboard/` and `fcuny.net/cpuids/` come from their own repositories. Each one builds, signs and uploads an image when something is merged there, with the action [`publish-site`](../../.github/actions/publish-site/action.yml). Nothing else has to run for the site to change.
+
+- **Download:** `image-update@NAME.timer` runs `image-update@NAME.service` every five minutes. It takes the newest `NAME_VERSION.raw` from the bucket's `NAME/` directory, which has its own `SHA256SUMS`.
+- **Check:** the image must be signed, and its file `image-release` must name the site and the version. It can only have files and directories: Caddy follows links, so one could publish Caddy's own private keys. A refused image is deleted, and Caddy keeps the one it has.
+- **Swap:** Caddy gets the new image in place of the old one, without a restart.
+- **What the image doesn't have** goes to the website's server, and so does the go command (`?go-get=1`), because cpuids is also a Go module. These sites stay up when the server is down.
+
+A new site needs a key ([SETUP.md](SETUP.md)), its certificate here, `sysupdate.NAME.d`, a link to the timer, a mount in `caddy.service.d/20-site.conf`, its directory in the `Containerfile`, and a line in the `Caddyfile`.
+
 Known limits:
-- **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. The site key matters only where `site-update` puts what it downloads. The kernel also trusts the Secure Boot key for these signatures.
+- **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. A key matters only where its repository can write: cheeseboard and cpuids can each write only to their own directory of the bucket, and `image-update` checks which site an image is for. fcuny.net can write to all of it. The kernel also trusts the Secure Boot key for these signatures.
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
 
@@ -80,7 +91,7 @@ echo "$(jq -r .files.amd64.sha256 pins/caddy.json)  $deb" | shasum -a 256 -c
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as [it does for the demo](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`scripts/blog/test-server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
 
 ## Not done yet
 

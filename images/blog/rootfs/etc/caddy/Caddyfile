@@ -6,9 +6,31 @@
 	{$CADDY_GLOBAL_OPTIONS}
 }
 
+# A static site with its own image, at /NAME/. What its image doesn't have goes
+# to the server, and so does the go command: cpuids is also a Go module.
+(static) {
+	@{args[0]} {
+		path /{args[0]} /{args[0]}/*
+		not query go-get=1
+		file {
+			root /usr/share/blog-sites/{args[0]}
+			try_files {path} {path}/index.html
+		}
+	}
+	handle @{args[0]} {
+		root * /usr/share/blog-sites/{args[0]}
+		header Cache-Control max-age=600
+		file_server
+	}
+}
+
 fcuny.net, vm.fcuny.net {
 	encode
-	reverse_proxy unix//run/blog-server.sock
+	import static cheeseboard
+	import static cpuids
+	handle {
+		reverse_proxy unix//run/blog-server.sock
+	}
 
 	# Without a server that answers, the static site.
 	handle_errors 502 503 504 {

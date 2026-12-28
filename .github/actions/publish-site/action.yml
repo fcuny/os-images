@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+name: Publish a static site for the blog VM
+description: >
+  Pack a static site in a signed disk image and upload it to the bucket that the blog VM downloads from
+  (images/blog). Used by the repositories of these sites. The job needs `id-token: write`, an environment
+  that only main can use, and a runner with the VM's architecture, amd64.
+
+inputs:
+  name:
+    description: The site's name. It's served at fcuny.net/NAME/.
+    required: true
+  directory:
+    description: The site's files, with an index.html.
+    required: true
+  signing-key:
+    description: The private key of images/blog/NAME-signing.crt.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Build the signed image
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        DIRECTORY: ${{ inputs.directory }}
+        SIGNING_KEY: ${{ inputs.signing-key }}
+      run: |
+        root=$(realpath "$GITHUB_ACTION_PATH/../../..")
+        case $NAME in ''|*[!a-z0-9-]*) echo "not a site's name: $NAME" >&2; exit 1;; esac
+        test -f "$DIRECTORY/index.html"
+        # The VM refuses these: Caddy would follow links.
+        [ -z "$(find "$DIRECTORY" ! -type f ! -type d -print -quit)" ] ||
+          { echo "the site has more than files and directories" >&2; exit 1; }
+        version=$(date -u +%Y%m%d%H%M%S)
+        work=$(mktemp -d "$RUNNER_TEMP/publish-site.XXXXXX")
+        trap 'rm -f "$work/key"' EXIT
+        # The VM checks that the image is for this site, and has the version in its file name.
+        mkdir "$work/tree" "$work/out"
+        cp -R "$DIRECTORY" "$work/tree/$NAME"
+        printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' "$NAME" "$version" > "$work/tree/image-release"
+        (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$work/key")
+        docker run --rm -v "$root:/o:ro" -v "$work/tree:/tree:ro" -v "$work/key:/key:ro" -v "$work/out:/out" \
+          -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
+          -e NAME="$NAME" -e SNAPSHOT="$(jq -er .date "$root/pins/debian-packages.json")" \
+          "$(jq -er '"\(.image)@\(.digest)"' "$root/pins/debian.json")" sh -c '
+            set -e
+            /o/scripts/bootc/apt-install --no-install-recommends systemd-repart erofs-utils libcryptsetup12
+            /o/scripts/blog/site-image /tree /key "/o/images/blog/$NAME-signing.crt" /out/image.raw'
+        { echo "IMAGE=${NAME}_$version.raw"; echo "OUT=$work/out"; } >> "$GITHUB_ENV"
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+      with:
+        project_id: fcuny-blog
+        workload_identity_provider: projects/396377749638/locations/global/workloadIdentityPools/github/providers/${{ inputs.name }}
+
+    - name: Upload the image
+      shell: bash
+      env:
+        FOLDER: gs://fcuny-blog-site/${{ inputs.name }}
+        NAME: ${{ inputs.name }}
+      run: |
+        cd "$OUT"
+        sudo mv image.raw "$IMAGE" && sudo chown "$USER" "$IMAGE"
+        sha256sum "$IMAGE" > SHA256SUMS
+        # The image first, so SHA256SUMS never lists one that isn't there. Not cached, or the VM could see an
+        # old list for an hour.
+        gcloud storage cp "$IMAGE" "$FOLDER/$IMAGE"
+        gcloud storage cp --cache-control=no-store SHA256SUMS "$FOLDER/SHA256SUMS"
+        # Keep the previous image too, for a VM that read the old list a moment ago.
+        gcloud storage ls "$FOLDER/${NAME}_*.raw" | sort -V | head -n -2 | xargs -r gcloud storage rm

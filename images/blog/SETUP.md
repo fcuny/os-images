@@ -110,6 +110,22 @@ gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-site --role roles/
     --member "principalSet://iam.googleapis.com/$pool/attribute.repository_id/1336112762"
 ```
 
+cheeseboard (`1367493770`) and cpuids (`1363435926`) upload their own images, each only to its own directory of the website bucket:
+
+```sh
+for site in cheeseboard:1367493770 cpuids:1363435926; do
+    name=${site%:*} id=${site#*:}
+    gcloud iam workload-identity-pools providers create-oidc "$name" --project $PROJECT --location global \
+        --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
+        --attribute-mapping 'google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
+        --attribute-condition "assertion.repository_id == '$id' && assertion.environment == 'site-signing'"
+    gcloud storage managed-folders create "gs://fcuny-blog-site/$name/"
+    gcloud storage managed-folders add-iam-policy-binding "gs://fcuny-blog-site/$name/" \
+        --role roles/storage.objectUser \
+        --member "principalSet://iam.googleapis.com/$pool/attribute.repository_id/$id"
+done
+```
+
 os-images (`1467977480`) pushes the OS image, from its `blog-secureboot` environment:
 
 ```sh
@@ -124,11 +140,13 @@ gcloud artifacts repositories add-iam-policy-binding os --project $PROJECT --loc
 
 ## 5. Signing keys
 
-Three keys, each with its private half in a GitHub environment secret and in 1Password, and its public half committed:
+Five keys, each with its private half in a GitHub environment secret and in 1Password, and its public half committed:
 
 | Key | Signs | Secret | Public half |
 |---|---|---|---|
 | Site | the website images | fcuny.net `site-signing` / `SITE_SIGNING_KEY` | `images/blog/site-signing.crt` |
+| cheeseboard | its images | cheeseboard `site-signing` / `SITE_SIGNING_KEY` | `images/blog/cheeseboard-signing.crt` |
+| cpuids | its images | cpuids `site-signing` / `SITE_SIGNING_KEY` | `images/blog/cpuids-signing.crt` |
 | Secure Boot | the UKI and systemd-boot | os-images `blog-secureboot` / `SECUREBOOT_KEY` | `images/blog/secureboot.crt` |
 | PCR | the boot measurements that unlock `/var` | os-images `blog-secureboot` / `PCR_SIGNING_KEY` | `images/blog/pcr-signing.pem` |
 
@@ -159,6 +177,20 @@ gh secret set SECUREBOOT_KEY --repo fcuny/os-images --env blog-secureboot < secu
 gh secret set PCR_SIGNING_KEY --repo fcuny/os-images --env blog-secureboot < pcr.key
 ```
 
+The key and the environment of each static site with its own images:
+
+```sh
+for name in cheeseboard cpuids; do
+    openssl req -new -x509 -newkey rsa:2048 -nodes -days 36500 -subj "/CN=fcuny.net $name/" \
+        -keyout "$name-signing.key" -out "$name-signing.crt"
+    gh api -X PUT "repos/fcuny/$name/environments/site-signing" \
+        -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+    gh api -X POST "repos/fcuny/$name/environments/site-signing/deployment-branch-policies" -f name=main
+    gh secret set SITE_SIGNING_KEY --repo "fcuny/$name" --env site-signing < "$name-signing.key"
+    op document create "$name-signing.key" --title "fcuny.net $name signing key" --vault Private --tags blog
+done
+```
+
 Keep the private keys in 1Password, check that the copy there matches, and delete the files:
 
 ```sh
@@ -167,7 +199,11 @@ op document create secureboot.key --title "fcuny.net blog Secure Boot key" --vau
 op document create pcr.key --title "fcuny.net blog PCR signing key" --vault Private --tags blog
 [ "$(op document get 'fcuny.net site signing key' | openssl pkey -pubout | shasum -a 256)" = \
   "$(openssl x509 -in site-signing.crt -noout -pubkey | shasum -a 256)" ] && echo match
-rm site-signing.key secureboot.key pcr.key
+for name in cheeseboard cpuids; do
+    [ "$(op document get "fcuny.net $name signing key" | openssl pkey -pubout | shasum -a 256)" = \
+      "$(openssl x509 -in "$name-signing.crt" -noout -pubkey | shasum -a 256)" ] && echo "$name match"
+done
+rm site-signing.key secureboot.key pcr.key cheeseboard-signing.key cpuids-signing.key
 ```
 
 Commit the three public halves to `images/blog`. Never make a new certificate for an existing key: its serial number and fingerprint change, and what trusts the old one refuses it. Changing a key means a new OS image, and for the Secure Boot key a new GCE image too, since the firmware's keys come from the image.
