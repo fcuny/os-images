@@ -9,7 +9,8 @@
       "description": "Images that scripts, actions and workflows run. Renovate finds the ones in Containerfiles by itself.",
       "managerFilePatterns": ["/^scripts/", "/^\\.github/(actions|workflows)/"],
       "matchStrings": ["(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9/._-]+):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
-      "datasourceTemplate": "docker"
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "{{{depName}}}:{{{newValue}}}@{{{newDigest}}}"
     },
     {
       "customType": "regex",
