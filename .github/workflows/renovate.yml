@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Run Renovate every Saturday. It opens a pull request for each pin that has an update (renovate.json).
+#
+# It uses a token of our own GitHub App, not the workflow's GITHUB_TOKEN: that one can't change workflows, and
+# its pull requests don't run the tests. The app's key is in the renovate environment, which only main can
+# use. .github/renovate.md says how to set both up.
+name: renovate
+
+on:
+  schedule:
+    - cron: '17 5 * * 6' # UTC
+  # For an urgent update, or after a change to renovate.json.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only log what it would do.
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Two runs at once would work on the same branches.
+concurrency:
+  group: renovate
+
+jobs:
+  renovate:
+    runs-on: ubuntu-26.04
+    environment: renovate
+    timeout-minutes: 30
+    steps:
+      # For this repository alone. The action revokes it when the job ends.
+      - name: Get a token of the app
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_PRIVATE_KEY }}
+          permission-checks: read
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-vulnerability-alerts: read
+          permission-workflows: write
+
+      - name: Run Renovate
+        env:
+          RENOVATE_TOKEN: ${{ steps.token.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          options=()
+          [ "$DRY_RUN" != true ] || options+=(--dry-run=full)
+          docker run --rm -e RENOVATE_TOKEN \
+              ghcr.io/renovatebot/renovate:45.57.0@sha256:bd340e80c21aa82141ee3d6c5514ab161cb373caa92e38dde32cf4268a26a392 \
+              renovate --onboarding=false "${options[@]}" "$GITHUB_REPOSITORY"
