@@ -29,7 +29,7 @@ FROM debian AS compile
 ARG DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
     --mount=type=bind,from=apt,target=/run/apt \
-    export APT_CONFIG=/run/apt/no-certificates.conf && \
+    export APT_CONFIG=/run/apt/mounted-ca.conf && \
     apt-get update -q && apt-get install -y -q --no-install-recommends \
         ca-certificates curl git build-essential pkgconf \
         libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
@@ -88,7 +88,7 @@ COPY rootfs/etc/dpkg/ /etc/dpkg/
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
     --mount=type=bind,from=apt,target=/run/apt \
-    export APT_CONFIG=/run/apt/no-certificates.conf INITRD=No && \
+    export APT_CONFIG=/run/apt/mounted-ca.conf INITRD=No && \
     apt-get update -q && apt-get install -y -q \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
         "linux-image-cloud-$(dpkg --print-architecture)" dracut \

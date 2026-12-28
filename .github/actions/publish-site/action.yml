@@ -42,7 +42,7 @@ runs:
         (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$work/key")
         docker run --rm -v "$root:/o:ro" -v "$work/tree:/tree:ro" -v "$work/key:/key:ro" -v "$work/out:/out" \
           -v /etc/ssl/certs/ca-certificates.crt:/run/ca-certificates.crt:ro \
-          -v "$root/images/apt:/run/apt:ro" -e APT_CONFIG=/run/apt/no-certificates.conf \
+          -v "$root/images/apt:/run/apt:ro" -e APT_CONFIG=/run/apt/mounted-ca.conf \
           -e NAME="$NAME" \
           docker.io/library/debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c sh -c '
             set -e
