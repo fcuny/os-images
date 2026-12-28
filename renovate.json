@@ -36,11 +36,17 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^scripts/bootc/apt-install$/"],
-      "matchStrings": ["snapshot=(?<currentValue>\\d{8}T\\d{6}Z)"],
+      "managerFilePatterns": ["/^images/apt/snapshot\\.sources$/"],
+      "matchStrings": ["https://snapshot\\.debian\\.org/archive/debian(?:-security)?/(?<currentValue>\\d{8}T\\d{6}Z)"],
       "datasourceTemplate": "custom.snapshot",
       "depNameTemplate": "https://snapshot.debian.org/archive/debian",
       "versioningTemplate": "regex:^(?<major>\\d{8})T\\d{6}Z$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["go install (?<depName>honnef\\.co/go/tools)/cmd/staticcheck@(?<currentValue>v\\S+)"],
+      "datasourceTemplate": "go"
     }
   ],
   "customDatasources": {

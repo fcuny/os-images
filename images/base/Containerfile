@@ -4,8 +4,8 @@
 # Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
 # Renovate updates the versions here (renovate.json). Build it with
-# scripts/bootc/build-image, which passes the `scripts` context. That one has
-# apt-install, which has the date of Debian's packages.
+# scripts/bootc/build-image, which passes the `apt` context (images/apt). That one
+# has the date of Debian's packages.
 
 # Where the compiled bootc comes from: the stage below, or an image that an
 # earlier build made of it (scripts/bootc/test-sealed).
@@ -28,8 +28,9 @@ FROM debian AS compile
 # of warning about each interactive one it tries first.
 ARG DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
-    --mount=type=bind,from=scripts,target=/run/scripts \
-    /run/scripts/apt-install --no-install-recommends \
+    --mount=type=bind,from=apt,target=/run/apt \
+    export APT_CONFIG=/run/apt/no-certificates.conf && \
+    apt-get update -q && apt-get install -y -q --no-install-recommends \
         ca-certificates curl git build-essential pkgconf \
         libzstd-dev libssl-dev libostree-dev libselinux1-dev libclang-dev
 COPY --from=rust /usr/local/cargo/ /usr/local/cargo/
@@ -86,8 +87,9 @@ COPY rootfs/etc/dpkg/ /etc/dpkg/
 # /usr/lib/modules.
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=rust,source=/etc/ssl/certs/ca-certificates.crt,target=/run/ca-certificates.crt \
-    --mount=type=bind,from=scripts,target=/run/scripts \
-    INITRD=No /run/scripts/apt-install \
+    --mount=type=bind,from=apt,target=/run/apt \
+    export APT_CONFIG=/run/apt/no-certificates.conf INITRD=No && \
+    apt-get update -q && apt-get install -y -q \
         systemd systemd-sysv systemd-boot systemd-boot-efi systemd-resolved udev dbus \
         "linux-image-cloud-$(dpkg --print-architecture)" dracut \
         libostree-1-1 composefs skopeo podman zstd \

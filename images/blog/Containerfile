@@ -36,10 +36,12 @@ COPY rootfs/usr/lib/sysusers.d/ /usr/lib/sysusers.d/
 ARG CADDY_SHA256
 RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=caddy,target=/run/caddy \
-    --mount=type=bind,from=scripts,target=/run/scripts \
+    --mount=type=bind,from=apt,target=/run/apt \
     echo "$CADDY_SHA256  /run/caddy/caddy.deb" | sha256sum -c - && \
     systemd-sysusers blog.conf && \
-    /run/scripts/apt-install /run/caddy/caddy.deb curl media-types systemd-container && \
+    export APT_CONFIG=/run/apt/apt.conf && \
+    apt-get update -q && \
+    apt-get install -y -q /run/caddy/caddy.deb curl media-types systemd-container && \
     rm -rf /var/lib/apt /var/cache/* /var/log/* /var/lib/caddy /usr/share/caddy
 
 COPY rootfs/ /
