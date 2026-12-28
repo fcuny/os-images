@@ -22,15 +22,13 @@ GitHub Actions publishes the bootc images, for both architectures:
 
 ## Dependencies
 
-Each file in `pins/` names one dependency and its exact version: a commit, a digest, a checksum or a date. [otary](https://github.com/fcuny/otary) gives those values to the builds, as `otary.toml` says, and builds only the images that changed. The Containerfiles have no versions of their own, so build them with `otary build`, on Linux:
+Each file in `pins/` names one dependency and its exact version: a commit, a digest, a checksum or a date. The Containerfiles have no versions of their own, so build them with `scripts/bootc/build-image`, on Linux:
 
 ```sh
-otary pin list               # the pins, and what uses them
-otary plan --since main      # what your change means for the images and their tests
-otary build base-bootable    # build an image, and the ones below it
+scripts/bootc/build-image images/base localhost/debian-bootc
 ```
 
-[Renovate](https://docs.renovatebot.com) can update the pins (`renovate.json`), once its GitHub app is installed on this repository. Each update is a pull request, which runs the tests that it affects.
+[Renovate](https://docs.renovatebot.com) can update the pins (`renovate.json`), once its GitHub app is installed on this repository. Each update is a pull request, which runs the tests.
 
 **Debian's packages** in the bootc images come from [snapshot.debian.org](https://snapshot.debian.org), as they were on the date in `pins/debian-packages.json` (`scripts/bootc/apt-install`). So an image gets its security updates only with a new date. Renovate proposes one every Monday, together with the newest `debian:forky-slim`. It changes every image, and compiles bootc again. For an urgent fix, change the date yourself. The machines keep Debian's normal apt sources.
 
@@ -39,14 +37,10 @@ Not pinned yet:
 - **What the tests run on.** qemu, its firmware and podman are GitHub's and Ubuntu's current ones.
 - **The mkosi example.** The date of its Debian packages is in its own config, and nothing updates it. Its Fedora packages are the current ones.
 - **The workbench.** Its Fedora image and packages are the current ones.
-- **otary itself** is pinned to a commit in `.github/actions/otary`, but nothing updates it.
 
 ## What is in an image
 
-The workflows that publish images also write the SBOM (software bill of materials) of each one, and sign it. It has:
-
-- Debian's packages, and the Rust crates that bootc is made of (`cargo auditable`)
-- the pins of the build, such as the commit of bootc
+The workflows that publish images also write the SBOM (software bill of materials) of each one, and sign it. It has Debian's packages, and the Rust crates that bootc is made of (`cargo auditable`).
 
 GitHub keeps the signed copy. This checks the signature, and writes the SBOM:
 
@@ -62,7 +56,7 @@ gh attestation verify oci://ghcr.io/fcuny/os-images/debian-bootc:vN-arm64 --repo
 - **For known vulnerabilities,** use `grype sbom:sbom.spdx.json --distro debian:14`. Without `--distro`, it reports the ones of every Debian release.
 - **An image from before this has none.**
 
-To write one yourself, use `otary sbom base-bootable --image IMAGE`, on the commit that the image comes from.
+To write one yourself, use `scripts/bootc/sbom IMAGE`, on Linux.
 
 ## License
 

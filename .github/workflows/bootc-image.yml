@@ -46,10 +46,8 @@ jobs:
           command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q podman; }
           podman --version
 
-      - uses: ./.github/actions/otary
-
       - name: Build
-        run: otary build base-bootable --release-arg IMAGE_VERSION="$VERSION" --tag "$IMAGE:v$VERSION-${{ matrix.arch }}"
+        run: scripts/bootc/build-image images/base "$IMAGE:v$VERSION-${{ matrix.arch }}" --build-arg IMAGE_VERSION="$VERSION"
 
       - name: Push
         env:
@@ -87,6 +85,6 @@ jobs:
       attestations: write
     uses: ./.github/workflows/bootc-sbom.yml
     with:
-      name: base-bootable
+      name: debian-bootc
       image: ghcr.io/${{ github.repository }}/debian-bootc
       digests: ${{ needs.publish.outputs.digests }}

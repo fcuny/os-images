@@ -32,20 +32,11 @@ cat > /usr/local/bin/bootc-build-image <<'BUILD'
 # bootc-build-image VERSION REGISTRY: build that version and push it as :vVERSION and :latest.
 set -euo pipefail
 v=$1 reg=$2 img=$2/debian-bootc
-rm -rf /work/src /work/scripts && cp -a /src /work/src && cp -a /scripts /work/scripts && cd /work/src
+rm -rf /work/repo && mkdir -p /work/repo/images /work/repo/scripts
+cp -a /src /work/repo/images/base && cp -a /pins /work/repo/pins && cp -a /scripts /work/repo/scripts/bootc
 start=$(date +%s)
-# This is podman and not otary, which has no --network and repeats every step for a new version. The pins
-# are the ones that otary.toml gives base-bootable and bootc.
-# podman bind-mounts its own /etc/hostname and /etc/hosts into RUN steps;
-# without them, the image's own files can be removed.
-podman build --no-hostname --no-hosts --network=host \
-    --build-arg DEBIAN="$(jq -er '"\(.image)@\(.digest)"' /pins/debian.json)" \
-    --build-arg RUST="$(jq -er '"\(.image)@\(.digest)"' /pins/rust.json)" \
-    --build-arg BOOTC_VERSION="$(jq -er .tag /pins/bootc.json)" \
-    --build-arg BOOTC_COMMIT="$(jq -er .commit /pins/bootc.json)" \
-    --build-arg SNAPSHOT="$(jq -er .date /pins/debian-packages.json)" --build-context scripts=/work/scripts \
-    --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" \
-    -t "$img:v$v" -t "$img:latest" . > "/out/bootc-build-v$v.log" 2>&1 ||
+/work/repo/scripts/bootc/build-image /work/repo/images/base "$img:v$v" --network=host -t "$img:latest" \
+    --build-arg IMAGE_VERSION="$v" --build-arg REGISTRY="$reg" > "/out/bootc-build-v$v.log" 2>&1 ||
     { tail -30 "/out/bootc-build-v$v.log"; exit 1; }
 podman push -q --tls-verify=false "$img:v$v"
 podman push -q --tls-verify=false "$img:latest"

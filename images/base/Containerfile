@@ -3,9 +3,9 @@
 # It builds for arm64 and amd64, on a machine of the same architecture.
 # Debian doesn't package bootc, so the `compile` stage builds it from its pinned commit.
 #
-# The args without a default are the pins: otary.toml says which ones, and
-# pins/ has their values. Build it with `otary build`. Its `scripts` context has
-# scripts/bootc/apt-install, which takes the packages from the date in SNAPSHOT.
+# The args without a default are the pins in pins/. Build it with
+# scripts/bootc/build-image, which passes them. The `scripts` context has
+# apt-install, which takes the packages from the date in SNAPSHOT.
 
 # slim is Debian without docs, man pages and translations. Its dpkg settings
 # (/etc/dpkg/dpkg.cfg.d/docker) also leave them out of what is installed here,
@@ -14,8 +14,8 @@ ARG DEBIAN
 # The compiler comes from this one, and the certificates for the downloads of
 # packages: Debian's image has none.
 ARG RUST
-# Where the compiled bootc comes from: the stage below, or the image that otary
-# made of it (image.bootc in otary.toml).
+# Where the compiled bootc comes from: the stage below, or an image that an
+# earlier build made of it (scripts/bootc/test-sealed).
 ARG BOOTC_FROM=builder
 # Which image to build: `bootable`, or `no-initramfs`, the same without its
 # initramfs. Sealing builds its own, and hosts would download both.
