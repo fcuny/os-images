@@ -1,0 +1,12 @@
+# Enabled by its link in timers.target.wants: a sealed machine never has a
+# first boot, so presets don't apply.
+[Unit]
+Description=Write the status page every minute
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

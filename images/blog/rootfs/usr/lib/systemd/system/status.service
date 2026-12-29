@@ -1,16 +1,17 @@
+# What runs on this machine, for anyone to read: Caddy serves the page at
+# /status. A request only reads a file, so it starts nothing here.
 [Unit]
-Description=Answer a request for the status page
+Description=Write the status page
 Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
-# A failed answer must not show up as a failed unit in the next one.
-CollectMode=inactive-or-failed
 
 [Service]
+Type=oneshot
 ExecStart=/usr/libexec/blog/blog-status
-StandardInput=socket
-StandardOutput=socket
-StandardError=journal
-RuntimeMaxSec=20
+TimeoutStartSec=20
 User=blog-status
+# The page stays there when the service ends.
+RuntimeDirectory=blog-status
+RuntimeDirectoryPreserve=yes
 MemoryMax=64M
 TasksMax=32
 

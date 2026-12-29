@@ -86,15 +86,10 @@ func (t *test) checkBlog(version int) {
 		t.fail("no name resolution: %s", output)
 	}
 	listening := t.sh(`ss -Hltn | awk '{print $4}' | grep -vE '^(127\.|\[::1\])' | LC_ALL=C sort -u`)
-	if listening != "*:443\n*:80\n0.0.0.0:8081" {
-		t.fail("listening on more than ports 80, 443 and 8081: %s", listening)
+	if listening != "*:443\n*:80" {
+		t.fail("listening on more than ports 80 and 443: %s", listening)
 	}
-	// The status page only answers the addresses of Google's tunnels. The host has another one.
-	anyone := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-	if response, err := anyone.Get("http://127.0.0.1:" + statusPort + "/"); err == nil {
-		response.Body.Close()
-		t.fail("the status page answers anyone")
-	}
+	t.checkStatusTimer()
 	t.statusHas(`^os +`+strconv.Itoa(version)+` `, `^failed +nothing$`, `^caddy +active since .* UTC$`, `^up since .* UTC$`)
 	if got := t.sh("stat -c %U:%a /var/lib/caddy"); got != "caddy:700" {
 		t.fail("Caddy's directory isn't its own: %s", got)
@@ -121,20 +116,47 @@ func caddyVersion(containerfile string) string {
 	return ""
 }
 
-// statusHas checks that the status page, asked from an address of Google's tunnels, has a line for each pattern.
-func (t *test) statusHas(patterns ...string) {
-	const address = "35.235.240.5"
-	// The image has no curl. A connection to an address of the machine itself also comes from that address.
-	page, status := t.vm.run("ip addr replace " + address + "/32 dev lo && exec 3<>/dev/tcp/" + address + "/8081 &&" +
-		` printf 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n' >&3 && timeout 10 cat <&3`)
-	if status != 0 {
-		t.fail("the status page doesn't answer: %s", page)
+// checkStatusTimer checks that the status page is there after a boot, without anyone starting its service.
+func (t *test) checkStatusTimer() {
+	if !t.succeeds("systemctl is-active -q status.timer") {
+		t.fail("the timer of the status page isn't active")
 	}
+	var page answer
+	for range 30 {
+		if page = t.get("/status"); page.code == http.StatusOK {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if page.code != http.StatusOK || page.header.Get("Content-Type") != "text/plain; charset=utf-8" ||
+		page.header.Get("Cache-Control") != "no-store" {
+		t.journal("-u status -u caddy")
+		t.fail("not the status page: %d %v %s", page.code, page.header, page.body)
+	}
+}
+
+// statusHas checks that a new status page has a line for each pattern.
+func (t *test) statusHas(patterns ...string) {
+	// A run that the timer started before now could miss what the test just did, so this one starts after it.
+	t.sh("systemctl stop status.timer status.service")
+	t.update("status.service", "-u status")
+	page := t.get("/status")
+	if page.code != http.StatusOK {
+		t.fail("no status page: %d %s", page.code, page.body)
+	}
+	if pattern := missing(page.body, patterns); pattern != "" {
+		t.fail("the status page has no '%s': %s", pattern, page.body)
+	}
+}
+
+// missing is the first pattern that no line of the text matches.
+func missing(text string, patterns []string) string {
 	for _, pattern := range patterns {
-		if !regexp.MustCompile("(?m)" + pattern).MatchString(page) {
-			t.fail("the status page has no '%s': %s", pattern, page)
+		if !regexp.MustCompile("(?m)" + pattern).MatchString(text) {
+			return pattern
 		}
 	}
+	return ""
 }
 
 func (t *test) checkMarker(after string) {

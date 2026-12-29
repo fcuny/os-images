@@ -4,7 +4,6 @@
 //
 //	gce image VERSION   make the GCE image blog-VERSION
 //	gce vm VERSION      start the VM blog from it, and print its addresses
-//	gce status          print what runs on the VM, and what its last update checks found
 //
 // The defaults are the blog's own project. Set these to use another:
 //
@@ -27,8 +26,7 @@ import (
 
 const usage = run.UsageError(`gce COMMAND
   image VERSION   make the GCE image blog-VERSION
-  vm VERSION      start the VM blog from it, and print its addresses
-  status          print what runs on the VM, and what its last update checks found`)
+  vm VERSION      start the VM blog from it, and print its addresses`)
 
 func main() {
 	run.Main("gce", func(ctx context.Context, args []string) error {
@@ -37,25 +35,19 @@ func main() {
 }
 
 func gce(ctx context.Context, command run.Func, stdout io.Writer, args []string) error {
-	if len(args) == 0 {
+	if len(args) != 2 || args[0] != "image" && args[0] != "vm" {
 		return usage
 	}
-	c := configFromEnv()
-	name, args := args[0], args[1:]
-	switch {
-	case name == "status" && len(args) == 0:
-		return status(ctx, stdout, c)
-	case (name == "image" || name == "vm") && len(args) == 1:
-		// It becomes part of a GCE image's name, and of a directory that image replaces.
-		if !versionPattern.MatchString(args[0]) {
-			return fmt.Errorf("not a version: %q (lowercase letters, digits and dashes)", args[0])
-		}
-		if name == "image" {
-			return image(ctx, command, stdout, c, args[0])
-		}
-		return vm(ctx, command, stdout, c, args[0])
+	name, version := args[0], args[1]
+	// It becomes part of a GCE image's name, and of a directory that image replaces.
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("not a version: %q (lowercase letters, digits and dashes)", version)
 	}
-	return usage
+	c := configFromEnv()
+	if name == "image" {
+		return image(ctx, command, stdout, c, version)
+	}
+	return vm(ctx, command, stdout, c, version)
 }
 
 var versionPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
