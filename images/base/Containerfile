@@ -8,7 +8,7 @@
 # has the date of Debian's packages.
 
 # Where the compiled bootc comes from: the stage below, or an image that an
-# earlier build made of it (scripts/bootc/test-sealed).
+# earlier build made of it (cmd/test-sealed).
 ARG BOOTC_FROM=builder
 # Which image to build: `bootable`, or `no-initramfs`, the same without its
 # initramfs. Sealing builds its own, and hosts would download both.

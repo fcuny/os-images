@@ -6,8 +6,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Images that commands, scripts, actions and workflows run. Renovate finds the ones in Containerfiles by itself.",
-      "managerFilePatterns": ["/^cmd/", "/^scripts/", "/^\\.github/(actions|workflows)/"],
+      "description": "Images that commands, actions and workflows run. Renovate finds the ones in Containerfiles by itself.",
+      "managerFilePatterns": ["/^cmd/", "/^\\.github/(actions|workflows)/"],
       "matchStrings": ["(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9/._-]+):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker",
       "autoReplaceStringTemplate": "{{{depName}}}:{{{newValue}}}@{{{newDigest}}}"
