@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"fcuny.net/os-images/internal/run"
 	"fcuny.net/os-images/internal/siteimage"
@@ -22,9 +23,11 @@ type machine struct {
 	blog      string // where the images are
 }
 
-func (m machine) report(ctx context.Context) string {
+// report is the page. It starts with the time, because Caddy keeps serving the last page if a new one can't be written.
+func (m machine) report(ctx context.Context, now time.Time) string {
 	var out strings.Builder
 	property := func(name string, unit ...string) string { return m.property(ctx, name, unit...) }
+	fmt.Fprintf(&out, "written      %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&out, "up since     %s\n", property("UserspaceTimestamp"))
 	fmt.Fprintf(&out, "state        %s\n", property("SystemState"))
 	fmt.Fprintf(&out, "failed       %s\n", m.failed(ctx))

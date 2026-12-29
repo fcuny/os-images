@@ -3,35 +3,21 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"fcuny.net/os-images/internal/repo"
 	"fcuny.net/os-images/internal/run"
 )
-
-// The status tests put a link to this program on the PATH as gcloud: it then stands in for the tunnel.
-func TestMain(m *testing.M) {
-	if filepath.Base(os.Args[0]) == "gcloud" {
-		fakeTunnel()
-		return
-	}
-	os.Exit(m.Run())
-}
 
 // recorder stands in for gcloud and gh. It answers with the first of outputs whose key is in the command.
 type recorder struct {
@@ -56,9 +42,7 @@ func (r *recorder) run(_ context.Context, stdout io.Writer, name string, args ..
 
 // clearEnv removes the settings that the person running the tests may have.
 func clearEnv(t *testing.T) {
-	for _, name := range []string{
-		"GCE_PROJECT", "GCE_ZONE", "GCE_BUCKET", "DISK_TAR", "CERT", "BOOTC_REGISTRY", "PORT", "PYTHONUNBUFFERED",
-	} {
+	for _, name := range []string{"GCE_PROJECT", "GCE_ZONE", "GCE_BUCKET", "DISK_TAR", "CERT", "BOOTC_REGISTRY"} {
 		t.Setenv(name, "")
 	}
 }
@@ -91,7 +75,7 @@ func fakeRepo(t *testing.T) string {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"help"}, {"image"}, {"image", "1", "2"}, {"vm"}, {"status", "now"}} {
+	for _, args := range [][]string{nil, {"help"}, {"image"}, {"image", "1", "2"}, {"vm"}, {"status"}} {
 		var r recorder
 		err := gce(t.Context(), r.run, io.Discard, args)
 		if want := run.UsageError(""); !errors.As(err, &want) || len(r.calls) != 0 {
@@ -243,84 +227,5 @@ func TestVMWithoutAddress(t *testing.T) {
 				t.Errorf("made a VM without an address: %s", call)
 			}
 		}
-	}
-}
-
-// fakeTunnel is `gcloud compute start-iap-tunnel`, with the VM at its other end. It says in a file that it was
-// told to stop. Like Python, it holds back what it prints until it ends, unless PYTHONUNBUFFERED is set.
-func fakeTunnel() {
-	mode := os.Getenv("FAKE_TUNNEL")
-	if mode == "refused" {
-		fmt.Fprintln(os.Stderr, "ERROR: not authorized")
-		os.Exit(1)
-	}
-	address := os.Args[slices.Index(os.Args, "--local-host-port")+1]
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ERROR:", err)
-		os.Exit(1)
-	}
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM)
-	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mode == "broken" {
-			http.Error(w, "broken", http.StatusInternalServerError)
-			return
-		}
-		fmt.Fprintln(w, strings.Join(os.Args[1:], " "))
-	}))
-	fmt.Fprintln(os.Stderr, "Testing if tunnel connection works.")
-	stdout := bufio.NewWriter(os.Stdout)
-	defer stdout.Flush()
-	fmt.Fprintf(stdout, "Listening on port [%s].\n", address)
-	if os.Getenv("PYTHONUNBUFFERED") != "" {
-		stdout.Flush()
-	}
-	<-stop
-	if err := os.WriteFile(os.Getenv("FAKE_TUNNEL_STOPPED"), nil, 0o644); err != nil {
-		os.Exit(1)
-	}
-}
-
-func TestStatus(t *testing.T) {
-	program, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	if err := os.Symlink(program, filepath.Join(bin, "gcloud")); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct{ mode, output, err string }{
-		{mode: "", output: "compute start-iap-tunnel blog 8081 --project fcuny-blog --zone us-west1-a --local-host-port localhost:"},
-		{mode: "refused", err: "not authorized"},
-		{mode: "broken", err: "500"},
-	} {
-		t.Run(test.mode, func(t *testing.T) {
-			clearEnv(t)
-			listener, err := net.Listen("tcp", "localhost:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, port, _ := net.SplitHostPort(listener.Addr().String())
-			listener.Close()
-			stopped := filepath.Join(t.TempDir(), "stopped")
-			t.Setenv("PATH", bin)
-			t.Setenv("PORT", port)
-			t.Setenv("FAKE_TUNNEL", test.mode)
-			t.Setenv("FAKE_TUNNEL_STOPPED", stopped)
-
-			var out bytes.Buffer
-			err = gce(t.Context(), nil, &out, []string{"status"})
-			if test.err == "" && err != nil || test.err != "" && (err == nil || !strings.Contains(err.Error(), test.err)) {
-				t.Errorf("got error %v, want %q", err, test.err)
-			}
-			if test.output == "" && out.Len() != 0 || !strings.HasPrefix(out.String(), test.output) {
-				t.Errorf("printed %q, want %q", out.String(), test.output)
-			}
-			if _, err := os.Stat(stopped); test.mode != "refused" && err != nil {
-				t.Errorf("the tunnel wasn't told to stop: %v", err)
-			}
-		})
 	}
 }

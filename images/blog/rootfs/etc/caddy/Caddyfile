@@ -31,6 +31,14 @@ fcuny.net, vm.fcuny.net {
 	encode
 	import static cheeseboard
 	import static cpuids
+	# What runs on the machine. status.service writes it every minute.
+	handle /status {
+		root * /run/blog-status
+		rewrite * /status.txt
+		header Cache-Control no-store
+		header X-Content-Type-Options nosniff
+		file_server
+	}
 	handle {
 		reverse_proxy unix//run/blog-server.sock
 	}

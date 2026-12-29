@@ -3,13 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,71 +14,25 @@ import (
 	"time"
 )
 
-// ask sends a request, and returns the answer.
-func ask(t *testing.T, request string) (string, error) {
-	client, server := net.Pipe()
-	defer client.Close()
-	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-	done := make(chan error, 1)
-	go func() {
-		done <- answer(server, func() string { return "the report\n" })
-		server.Close()
-	}()
-	if request != "" {
-		if _, err := io.WriteString(client, request); err != nil {
+func TestReplace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "status.txt")
+	for _, text := range []string{"a long report\n", "short\n"} {
+		if err := replace(path, text); err != nil {
 			t.Fatal(err)
 		}
-	}
-	got, err := io.ReadAll(client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(got), <-done
-}
-
-func TestAnswer(t *testing.T) {
-	for request, want := range map[string]struct {
-		code int
-		body string
-	}{
-		"GET / HTTP/1.1":     {200, "the report\n"},
-		"GET /?a=b HTTP/1.1": {200, "the report\n"},
-		"GET /etc HTTP/1.1":  {404, "Not Found\n"},
-		"POST / HTTP/1.1":    {405, "Method Not Allowed\n"},
-	} {
-		text, err := ask(t, request+"\r\nHost: localhost:18081\r\n\r\n")
-		if err != nil {
-			t.Fatal(err)
-		}
-		response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(text)), nil)
-		if err != nil {
-			t.Fatalf("%s: %v in %q", request, err, text)
-		}
-		body, _ := io.ReadAll(response.Body)
-		if response.StatusCode != want.code || string(body) != want.body || !response.Close {
-			t.Errorf("%s: got %q", request, text)
-		}
-		if got := response.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
-			t.Errorf("%s: the type is %q", request, got)
+		if got, err := os.ReadFile(path); err != nil || string(got) != text {
+			t.Errorf("got %q, %v, want %q", got, err, text)
 		}
 	}
-}
-
-// Google's tunnel connects without a request, before the real connection.
-func TestNoRequest(t *testing.T) {
-	if text, err := ask(t, ""); err != nil || text != "" {
-		t.Errorf("got %q, %v", text, err)
+	// Caddy is another user.
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("got %v, %v", info.Mode(), err)
 	}
-	client, server := net.Pipe()
-	client.Close()
-	if err := answer(server, nil); err != nil {
-		t.Errorf("a closed connection gives %v", err)
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
+		t.Errorf("it leaves %v", files)
 	}
-}
-
-func TestBadRequest(t *testing.T) {
-	if text, err := ask(t, "hello\r\n\r\n"); err == nil || text != "" {
-		t.Errorf("got %q, %v", text, err)
+	if err := replace(filepath.Join(path, "status.txt"), ""); err == nil {
+		t.Error("no error without a directory")
 	}
 }
 
@@ -146,7 +97,9 @@ func TestReport(t *testing.T) {
 		"server-update.service.ExecMainExitTimestamp": when, "server-update.service.Result": "exit-code",
 		"image-update@cpuids.service.ExecMainExitTimestamp": "error", "image-update@cpuids.service.Result": "error",
 	}, "a.service loaded failed failed A\nb.service loaded failed failed B\n")}
+	now := time.Date(2026, 12, 29, 1, 2, 3, 0, time.FixedZone("PST", -8*60*60))
 	want := strings.Join([]string{
+		"written      Tue 2026-12-29 09:02:03 UTC",
 		"up since     Mon 2026-12-28 19:13:41 UTC",
 		"state        degraded",
 		"failed       a.service b.service",
@@ -164,7 +117,7 @@ func TestReport(t *testing.T) {
 		"cpuids       none             unknown                      unknown",
 		"",
 	}, "\n")
-	if got := m.report(t.Context()); got != want {
+	if got := m.report(t.Context(), now); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
@@ -184,7 +137,7 @@ func TestReportAfterBadImages(t *testing.T) {
 		write(t, dir+"/"+name+"/rejected", name+"_10.raw\n")
 	}
 	m := machine{blog: dir, command: systemctl(nil, "")}
-	got := m.report(t.Context())
+	got := m.report(t.Context(), time.Now())
 	for _, want := range []string{"\ncaddyfile    6 ", "\nserver       6 ", "refused caddyfile_10.raw: it doesn't work", "refused server_10.raw: it didn't answer"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
@@ -194,7 +147,7 @@ func TestReportAfterBadImages(t *testing.T) {
 
 func TestReportOfNewMachine(t *testing.T) {
 	m := machine{blog: t.TempDir(), command: systemctl(nil, "")}
-	got := m.report(t.Context())
+	got := m.report(t.Context(), time.Now())
 	for _, want := range []string{"failed       nothing\n", "site         none             not since boot", "server       none"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)

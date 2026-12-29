@@ -141,16 +141,14 @@ func TestStartFails(t *testing.T) {
 	}
 }
 
-func TestStatusHas(t *testing.T) {
-	run := fakeVM(t, func(string) string {
-		return "status 0 " + b64("HTTP/1.1 200 OK\r\n\r\nfailed       nothing\nos           12               not since boot\n")
-	})
-	if reason := stops(func() { run.statusHas(`^os +12 `, `^failed +nothing$`) }); reason != "" {
-		t.Error(reason)
+func TestMissing(t *testing.T) {
+	const page = "failed       nothing\nos           12               not since boot\n"
+	if got := missing(page, []string{`^os +12 `, `^failed +nothing$`}); got != "" {
+		t.Errorf("no %q", got)
 	}
 	for _, pattern := range []string{`^os +1 `, `^nothing`} {
-		if stops(func() { run.statusHas(pattern) }) == "" {
-			t.Errorf("found %q", pattern)
+		if got := missing(page, []string{`^os`, pattern}); got != pattern {
+			t.Errorf("got %q, want %q", got, pattern)
 		}
 	}
 }

@@ -18,9 +18,8 @@ import (
 
 // Where the VM's ports are on the host.
 const (
-	httpPort   = "8080"
-	httpsPort  = "8443"
-	statusPort = "8081"
+	httpPort  = "8080"
+	httpsPort = "8443"
 )
 
 // guestShell is what the VM runs: it says when it has booted, then runs a command per line and answers with a
@@ -143,8 +142,7 @@ func (m *vm) start(key string) {
 		"-drive", "if=pflash,format=raw,unit=1,file=" + filepath.Join(t.work, key+".fd"),
 		"-chardev", "socket,id=tpm,path=" + tpm + ".sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-tis,tpmdev=tpm0",
 		"-device", "virtio-scsi-pci", "-drive", "if=none,id=hd,format=raw,file=" + m.disk, "-device", "scsi-hd,drive=hd",
-		"-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:" + httpPort + "-:80,hostfwd=tcp:127.0.0.1:" + httpsPort +
-			"-:443,hostfwd=tcp:127.0.0.1:" + statusPort + "-:8081",
+		"-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:" + httpPort + "-:80,hostfwd=tcp:127.0.0.1:" + httpsPort + "-:443",
 		"-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
 		"-chardev", "pipe,id=test,path=" + filepath.Join(t.work, "vm"), "-device", "virtserialport,chardev=test,name=test",
 		"-uuid", m.guid, "-display", "none", "-serial", "file:" + m.console,

@@ -17,8 +17,8 @@ import (
 // tier, which has one per month in the zone's region.
 //
 // It has IPv4 and IPv6: the reserved external addresses blog-ipv4 and blog-ipv6, in the subnet blog-dual, whose
-// firewall lets in ports 80 and 443 for the network tag blog, and 8081 from Google's IAP tunnel. Recreating the
-// VM (delete it, then this) keeps both addresses.
+// firewall lets in ports 80 and 443 for the network tag blog. Recreating the VM (delete it, then this) keeps
+// both addresses.
 //
 // It has no service account: nothing on it uses Google Cloud's API, and the default account can edit the whole
 // project.
