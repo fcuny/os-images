@@ -33,8 +33,8 @@ func (m machine) report(ctx context.Context) string {
 	fmt.Fprintf(&out, "server       %s\n\n", property("ActiveState", "blog-server.socket"))
 
 	row(&out, "PART", "VERSION", "LAST CHECK", "RESULT")
-	// The Caddy configuration is part of the OS image.
 	m.part(ctx, &out, "os", m.osVersion(), "os-update.service", "")
+	m.image(ctx, &out, "caddyfile", filepath.Join(m.blog, "caddyfile"), "caddyfile-update.service")
 	m.image(ctx, &out, "site", filepath.Join(m.blog, "site"), "site-update.service")
 	m.image(ctx, &out, "server", filepath.Join(m.blog, "server"), "server-update.service")
 	sites, _ := os.ReadDir(filepath.Join(m.blog, "sites")) // None before their first check.
@@ -66,7 +66,10 @@ func (m machine) part(ctx context.Context, out io.Writer, name, version, unit, r
 // image writes a part whose images are in dir.
 func (m machine) image(ctx context.Context, out io.Writer, name, dir, unit string) {
 	images, _ := siteimage.List(dir, name) // None before the first check.
-	version := "none"
+	version, problem := "none", "it didn't answer"
+	if name == "caddyfile" {
+		version, problem = "in the OS image", "it doesn't work" // The OS image has its own.
+	}
 	for _, image := range images {
 		if siteimage.Same(filepath.Join(dir, image), filepath.Join(dir, siteimage.Current)) {
 			version = siteimage.Version(image, name)
@@ -74,9 +77,9 @@ func (m machine) image(ctx context.Context, out io.Writer, name, dir, unit strin
 		}
 	}
 	refused := read(filepath.Join(dir, "refused"))
-	// The server that didn't answer (cmd/blog-update).
+	// The server that didn't answer, or the configuration that Caddy or the site doesn't work with (cmd/blog-update).
 	if refused == "" && len(images) > 0 && images[0] == read(filepath.Join(dir, "rejected")) {
-		refused = images[0] + ": it didn't answer"
+		refused = images[0] + ": " + problem
 	}
 	m.part(ctx, out, name, version, unit, refused)
 }

@@ -77,7 +77,8 @@ jobs:
         run: |
           "$RUNNER_TEMP/bin/image" build images/base localhost/base --build-arg VARIANT=no-initramfs
           "$RUNNER_TEMP/bin/image" build images/blog localhost/unsealed --build-arg BASE=localhost/base \
-              --build-arg IMAGE_VERSION="$VERSION"
+              --build-arg IMAGE_VERSION="$VERSION" \
+              --build-arg COMMIT_TIME="$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd)"
 
       # The keys go to the build as secrets, which no image layer keeps,
       # through files only this user can read, removed when the step ends.

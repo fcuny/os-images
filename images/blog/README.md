@@ -38,12 +38,25 @@ The website can also come as a program that serves it, in an image signed with t
 - **Swap:** Caddy gets the new image in place of the old one, without a restart.
 - **What the image doesn't have** goes to the website's server, and so does the go command (`?go-get=1`), because cpuids is also a Go module. These sites stay up when the server is down.
 
-A new site needs a key ([SETUP.md](SETUP.md)), its certificate here, `sysupdate.NAME.d`, a link to the timer, a mount in `caddy.service.d/20-site.conf`, its directory in the `Containerfile`, and a line in the `Caddyfile`.
+A new site needs a key ([SETUP.md](SETUP.md)), its certificate here, `sysupdate.NAME.d`, a link to the timer, a mount in `caddy.service.d/20-site.conf`, its directory in the `Containerfile`, and a line in the `Caddyfile`. The mount and the directory need a new OS image.
 
 Known limits:
 - **Any trusted key opens any image.** systemd trusts every certificate in `verity.d`, for any image. A key matters only where its repository can write: cheeseboard and cpuids can each write only to their own directory of the bucket, and `blog-update` checks which site an image is for. fcuny.net can write to all of it. The kernel also trusts the Secure Boot key for these signatures.
 - **The manifest isn't signed** (`Verify=no`). Whoever can write to the bucket can list an older signed image under a newer version, and the machine serves it.
 - **A bad image is downloaded again** at each check, as long as the bucket lists it as the newest.
+
+### Caddy's configuration
+
+The OS image has a [`Caddyfile`](rootfs/etc/caddy/Caddyfile). A change to it on `main` also reaches the machine by itself, without a new OS image: the **caddyfile** workflow waits for a reviewer's approval, then signs and uploads an image of it.
+
+- **Download:** `caddyfile-update.timer` runs `caddyfile-update.service` every five minutes. It takes the newest `caddyfile_VERSION.raw` from its own bucket, `fcuny-blog-caddyfile`.
+- **The most recent commit wins.** The version is the time of the commit that the image was made from. The OS image has its own (`BLOG_COMMIT_TIME` in `os-release`), so a separate configuration never hides a newer one that came with an update of the OS.
+- **Check:** the image must be signed, name itself `caddyfile` and its version in `image-release`, and only have files and directories.
+- **Swap:** the image goes over `/etc/caddy`, for Caddy's service alone, and `systemctl reload` makes Caddy load it. No request fails and Caddy doesn't restart.
+- **Going back:** Caddy keeps the configuration it has if it can't use the new one. If `https://fcuny.net/` answered before and doesn't any more, or Caddy's own API doesn't answer, the previous configuration comes back. The bad one isn't tried again: merge a fix. This only looks at the first page, so a configuration can still break the others.
+- **At each start of Caddy**, `caddyfile-check.service` checks the separate configuration first, and drops it if Caddy can't use it. A new version of Caddy could refuse what the old one took.
+
+It has its own bucket because fcuny.net's CI can write anywhere in the website's, and holds a key that the machine trusts. From the same bucket, the machine would take a configuration that nobody approved.
 
 ## Publishing
 
@@ -61,7 +74,7 @@ Nobody can log in, so the machine says what runs on it on a private page, on por
 go tool gce status
 ```
 
-It prints the OS version, what failed, and for the site, the server and each static site: the version, the last update check and its result, and the image that this check refused, if any. A refused image is a sign that something is wrong with what a repository publishes, or that somebody else published it.
+It prints the OS version, what failed, and for Caddy's configuration, the site, the server and each static site: the version, the last update check and its result, and the image that this check refused, if any. A refused image is a sign that something is wrong with what a repository publishes, or that somebody else published it.
 
 - **Who can ask:** only accounts of the Google Cloud project that can use its tunnels. The command opens one with Google's Identity-Aware Proxy (IAP), which checks the account. The firewall lets in port 8081 only from the addresses that these tunnels come from, and so does `status.socket`.
 - **Nothing runs between two requests:** systemd holds the port, and starts `status@.service` for each one. It runs as its own user, which can read what systemd knows but can't change anything, and has no network.
@@ -114,8 +127,4 @@ echo "$(sed -n 's/^ARG CADDY_SHA256=//p' images/blog/Containerfile)  $deb" | sha
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80, 443 and 8081 are open, that the status page has the right versions and answers only the addresses of Google's tunnels, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`cmd/test-sealed/server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy.
-
-## Not done yet
-
-- **Caddy's configuration is in the image**, so changing it needs a new image.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80, 443 and 8081 are open, that the status page has the right versions and answers only the addresses of Google's tunnels, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`cmd/test-sealed/server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy. For Caddy's configuration, it checks the same, that Caddy goes back from one that it can't use and from one that forgets the site, that it still starts with a bad one, and that the OS image's own wins when it's more recent.

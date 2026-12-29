@@ -55,12 +55,17 @@ COPY site-signing.crt /usr/lib/verity.d/site.crt
 # the CI of their repositories. blog-update checks which site an image is for.
 COPY cheeseboard-signing.crt /usr/lib/verity.d/cheeseboard.crt
 COPY cpuids-signing.crt /usr/lib/verity.d/cpuids.crt
+# The same for Caddy's configuration. The caddyfile workflow has the key.
+COPY caddyfile-signing.crt /usr/lib/verity.d/caddyfile.crt
 # Where Caddy's service mounts them.
 RUN mkdir -p /usr/share/blog-sites/cheeseboard /usr/share/blog-sites/cpuids
 
 # Last, so that a new version only changes the final layer.
 # demo-version is the base image's own.
 ARG IMAGE_VERSION=1
-RUN printf 'IMAGE_ID=blog\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >> /usr/lib/os-release && \
+# When the commit was made, as YYYYMMDDhhmmss in UTC. Caddy uses the most recent
+# configuration: this image's, or the separate one. With 0, always that one.
+ARG COMMIT_TIME=0
+RUN printf 'IMAGE_ID=blog\nIMAGE_VERSION=%s\nBLOG_COMMIT_TIME=%s\n' "$IMAGE_VERSION" "$COMMIT_TIME" >> /usr/lib/os-release && \
     rm /usr/lib/demo-version
 LABEL org.opencontainers.image.version=$IMAGE_VERSION

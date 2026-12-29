@@ -17,6 +17,8 @@
 //     answering
 //   - the website's server runs confined, from an image with the right signature and version. A broken one is
 //     rolled back, and Caddy serves the static site when the server is down
+//   - Caddy takes a new configuration without a restart, goes back from one that doesn't work, and uses the OS
+//     image's own if that one is more recent, or if it can't start with the other
 //
 // OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 //
@@ -157,14 +159,23 @@ func (t *test) run() {
 	t.step("Updating the static sites with their own images")
 	t.checkStaticSites()
 
+	t.step("Updating Caddy's configuration")
+	t.checkCaddyfile()
+
 	t.step("Rebooting")
 	t.vm.reboot()
 	t.check(1)
 	t.checkMarker("a reboot")
 	t.answers("/cheeseboard/", "<p>cheeseboard-6</p>")
+	t.answers("/config", "configuration 11")
 
 	t.step("Updating to version 2")
 	t.checkUpdate()
+	// Its own configuration is more recent.
+	if got := t.get("/config").body; strings.HasPrefix(got, "configuration") {
+		t.fail("an old configuration hides the one of a new OS image: %s", got)
+	}
+	t.statusHas(`^caddyfile +in the OS image `)
 	t.vm.stop()
 
 	t.step("Booting with firmware that trusts another key")

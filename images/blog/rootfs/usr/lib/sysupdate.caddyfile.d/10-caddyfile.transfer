@@ -1,0 +1,18 @@
+# The images of Caddy's configuration, which this repository's caddyfile
+# workflow builds and signs. In their own bucket, because fcuny.net's CI can
+# write anywhere in the website's, and has a key that this machine trusts.
+# systemd-sysupdate only downloads them: blog-update checks them.
+[Transfer]
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://storage.googleapis.com/fcuny-blog-caddyfile/caddyfile/
+MatchPattern=caddyfile_@v.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/blog/caddyfile
+MatchPattern=caddyfile_@v.raw
+Mode=0644
+InstancesMax=3

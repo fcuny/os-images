@@ -139,7 +139,8 @@ func (b *blog) mustUpdate(args ...string) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"help"}, {"site", "x"}, {"server", "x"}, {"static"}, {"static", "a", "b"}} {
+	for _, args := range [][]string{nil, {"help"}, {"site", "x"}, {"server", "x"}, {"static"}, {"static", "a", "b"},
+		{"caddyfile", "x"}, {"caddyfile", "check", "x"}} {
 		b := newBlog(t)
 		if want := run.UsageError(""); !errors.As(b.update(t.Context(), args), &want) || len(b.calls) != 0 {
 			t.Errorf("%q: ran %q, want the usage", args, b.calls)

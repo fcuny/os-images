@@ -60,13 +60,13 @@ func (t *test) buildCommands() {
 func (t *test) makeKeys() {
 	t.must(os.CopyFS(t.blog, os.DirFS(filepath.Join(t.root, "images/blog"))))
 	// The firmware's keys, the ones of the sites that the image trusts, and one it doesn't.
-	for _, name := range []string{"ours", "other", "site", "cheeseboard", "cpuids", "wrong"} {
+	for _, name := range []string{"ours", "other", "site", "cheeseboard", "cpuids", "caddyfile", "wrong"} {
 		t.output("making a key", "openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
 			"-subj", "/CN=os-images test "+name+"/", "-keyout", t.key(name), "-out", t.certificate(name))
 	}
 	t.copy(t.certificate("ours"), filepath.Join(t.blog, "secureboot.crt"))
 	t.copy(t.certificate("ours"), filepath.Join(t.out, "secureboot.crt"))
-	for _, name := range []string{"site", "cheeseboard", "cpuids"} {
+	for _, name := range []string{"site", "cheeseboard", "cpuids", "caddyfile"} {
 		t.copy(t.certificate(name), filepath.Join(t.blog, name+"-signing.crt"))
 	}
 	t.output("making a key", "openssl", "genrsa", "-out", t.key("pcr"), "2048")
@@ -126,6 +126,7 @@ func (t *test) makeImages() {
 		}
 		pack("static/"+site.name, site.key, "static/"+site.name)
 	}
+	t.packCaddyfiles(pack)
 	// The container has no certificates: apt takes the host's.
 	t.logged("sites.log", "building the test sites", "podman", "run", "--rm",
 		"-v", t.command("site-image")+":/usr/local/bin/site-image:ro",
@@ -137,7 +138,7 @@ func (t *test) makeImages() {
 
 // serveBucket serves what the VM downloads: a stand-in for the bucket, on the host.
 func (t *test) serveBucket() (stop func()) {
-	for _, dir := range []string{"", "server", "cheeseboard", "cpuids"} {
+	for _, dir := range []string{"", "server", "cheeseboard", "cpuids", "caddyfile"} {
 		t.write(filepath.Join(t.work, "bucket", dir, "SHA256SUMS"), "")
 	}
 	log, err := os.Create(filepath.Join(t.out, "bucket.log"))
@@ -161,7 +162,8 @@ func (t *test) build(version int) {
 	v := strconv.Itoa(version)
 	t.step("Building version " + v)
 	t.logged("build-v"+v+".log", "building version "+v, t.command("image"), "build", t.blog, image+"-unsealed:v"+v,
-		"--build-arg", "BASE=localhost/base-no-initramfs", "--build-arg", "IMAGE_VERSION="+v)
+		"--build-arg", "BASE=localhost/base-no-initramfs", "--build-arg", "IMAGE_VERSION="+v,
+		"--build-arg", "COMMIT_TIME="+commitTimes[version])
 	t.step("Sealing version " + v)
 	t.logged("seal-v"+v+".log", "sealing version "+v, t.command("image"), "seal", image+"-unsealed:v"+v, t.blog, image+":v"+v,
 		t.key("ours"), t.key("pcr"))

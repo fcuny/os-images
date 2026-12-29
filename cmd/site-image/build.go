@@ -37,11 +37,35 @@ func build(ctx context.Context, command run.Func, stdout io.Writer, s site, out 
 	if err := checkName(s.name); err != nil {
 		return err
 	}
-	if s.key == "" {
-		return errors.New("no $SIGNING_KEY")
-	}
 	if err := checkFiles(s.directory); err != nil {
 		return err
+	}
+	return s.pack(ctx, command, stdout, out, func(tree string) error {
+		return os.CopyFS(filepath.Join(tree, s.name), os.DirFS(s.directory))
+	})
+}
+
+var versionPattern = regexp.MustCompile(`^[0-9]{14}$`)
+
+// buildCaddyfile makes the image of the blog's Caddy configuration, which has the files of /etc/caddy. The version is
+// the time of the commit, as in the OS image, so that the machine knows which configuration is the most recent.
+func buildCaddyfile(ctx context.Context, command run.Func, stdout io.Writer, s site, out string) error {
+	if !versionPattern.MatchString(s.version) {
+		return fmt.Errorf("not the time of a commit, as YYYYMMDDhhmmss: %q", s.version)
+	}
+	data, err := os.ReadFile(filepath.Join(s.repository, "images/blog/rootfs/etc/caddy/Caddyfile"))
+	if err != nil {
+		return err
+	}
+	return s.pack(ctx, command, stdout, out, func(tree string) error {
+		return os.WriteFile(filepath.Join(tree, "Caddyfile"), data, 0o644)
+	})
+}
+
+// pack makes the image with what fill puts in its directory.
+func (s site) pack(ctx context.Context, command run.Func, stdout io.Writer, out string, fill func(tree string) error) error {
+	if s.key == "" {
+		return errors.New("no $SIGNING_KEY")
 	}
 	// docker takes only whole paths, and makes a directory of a file that isn't there.
 	repository, err := filepath.Abs(s.repository)
@@ -68,9 +92,12 @@ func build(ctx context.Context, command run.Func, stdout io.Writer, s site, out 
 		return err
 	}
 	defer os.RemoveAll(work) // The key is in it.
-	// The blog's machine checks that the image is for this site, and has the version in its file name.
+	// The blog's machine checks that the image is what its name says, and has the version in its file name.
 	tree := filepath.Join(work, "tree")
-	if err := os.CopyFS(filepath.Join(tree, s.name), os.DirFS(s.directory)); err != nil {
+	if err := os.Mkdir(tree, 0o755); err != nil {
+		return err
+	}
+	if err := fill(tree); err != nil {
 		return err
 	}
 	release := fmt.Sprintf("IMAGE_ID=%s\nIMAGE_VERSION=%s\n", s.name, s.version)

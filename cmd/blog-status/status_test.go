@@ -133,6 +133,8 @@ func TestReport(t *testing.T) {
 	}
 	write(t, dir+"/server/rejected", "server_4.raw\n")
 	write(t, dir+"/sites/cpuids/x", "")
+	write(t, dir+"/caddyfile/caddyfile_7.raw", "7")
+	write(t, dir+"/caddyfile/rejected", "caddyfile_7.raw\n")
 
 	const when = "Mon 2026-12-28 19:13:41 UTC"
 	m := machine{osRelease: dir + "/os-release", blog: dir, command: systemctl(map[string]string{
@@ -153,6 +155,8 @@ func TestReport(t *testing.T) {
 		"",
 		"PART         VERSION          LAST CHECK                   RESULT",
 		"os           8                not since boot               ",
+		"caddyfile    in the OS image  not since boot               ",
+		"             refused caddyfile_7.raw: it doesn't work",
 		"site         9                Mon 2026-12-28 19:13:41 UTC  success",
 		"             refused site_11.raw: its signature doesn't check out",
 		"server       2                Mon 2026-12-28 19:13:41 UTC  exit-code",

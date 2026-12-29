@@ -1,0 +1,12 @@
+# Caddy's service starts it first, each time.
+[Unit]
+Description=Check that Caddy can start with its separate configuration
+Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
+Before=caddy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/blog/blog-update caddyfile check
+StateDirectory=blog/caddyfile
+RuntimeDirectory=blog-caddyfile-check
+TimeoutStartSec=60

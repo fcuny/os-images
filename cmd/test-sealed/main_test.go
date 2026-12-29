@@ -214,11 +214,13 @@ func TestBlogFiles(t *testing.T) {
 	if version := caddyVersion(string(run.read(filepath.Join(run.blog, "Containerfile")))); !strings.HasPrefix(version, "v2.") {
 		t.Errorf("Caddy's version is %q", version)
 	}
+	run.work = t.TempDir()
+	run.packCaddyfiles(func(string, string, string) {}) // It fails if a change doesn't change anything.
 	lines := strings.Split(strings.TrimSuffix(run.transfers(), "\n"), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 5 {
 		t.Fatalf("got %q", lines)
 	}
-	for i, path := range []string{"", "server/", "cheeseboard/", "cpuids/"} {
+	for i, path := range []string{"", "server/", "cheeseboard/", "cpuids/", "caddyfile/"} {
 		if !strings.HasPrefix(lines[i], "f+ /run/sysupdate.") || strings.Contains(lines[i], "https://") ||
 			!strings.Contains(lines[i], `\nPath=http://10.0.2.2:9000/`+path+`\n`) || !strings.HasSuffix(lines[i], `\n`) {
 			t.Errorf("the transfer of %q is %s", path, lines[i])

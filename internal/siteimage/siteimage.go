@@ -50,6 +50,9 @@ func Same(a, b string) bool {
 	return err == nil && os.SameFile(x, y)
 }
 
+// Newer says if the version a is newer than b.
+func Newer(a, b string) bool { return compare(a, b) > 0 }
+
 // compare orders versions like sort -V does: the numbers in them by their value, and the rest as text.
 func compare(a, b string) int {
 	restA, restB := a, b

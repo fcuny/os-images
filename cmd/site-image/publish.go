@@ -19,7 +19,13 @@ import (
 )
 
 // Where the blog's machine downloads the images from (images/blog: sysupdate.*.d).
-const bucket = "gs://fcuny-blog-site/"
+func folder(name string) string {
+	if name == "caddyfile" {
+		// Its own bucket: fcuny.net's CI can write anywhere in the other, and has a key that the machine trusts.
+		return "gs://fcuny-blog-caddyfile/caddyfile/"
+	}
+	return "gs://fcuny-blog-site/" + name + "/"
+}
 
 // publish uploads the newest image of a site in the directory out, and deletes the old ones.
 func publish(ctx context.Context, command run.Func, stdout io.Writer, name, out string) error {
@@ -33,7 +39,7 @@ func publish(ctx context.Context, command run.Func, stdout io.Writer, name, out 
 	if len(images) == 0 {
 		return fmt.Errorf("no image of %s in %s", name, out)
 	}
-	image, folder := images[0], bucket+name+"/"
+	image, folder := images[0], folder(name)
 	sums := filepath.Join(out, "SHA256SUMS")
 	if err := writeSum(filepath.Join(out, image), sums); err != nil {
 		return err
@@ -68,7 +74,7 @@ func oldImages(urls []string, name, published string) []string {
 	var old []string
 	for i, file := range files {
 		if i >= 2 && file != published {
-			old = append(old, bucket+name+"/"+file)
+			old = append(old, folder(name)+file)
 		}
 	}
 	slices.Reverse(old)

@@ -162,24 +162,26 @@ func (u updater) answers(ctx context.Context) bool {
 		// A redirect is an answer.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	err := func() error {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
-		if err != nil {
-			return err
-		}
-		response, err := client.Do(request)
-		if err != nil {
-			return err
-		}
-		defer response.Body.Close()
-		if response.StatusCode >= 400 {
-			return errors.New(response.Status)
-		}
-		_, err = io.Copy(io.Discard, response.Body)
-		return err
-	}()
+	_, err := get(ctx, client, "http://localhost/")
 	if err != nil {
 		fmt.Fprintf(u.stderr, "Asking the server for a page: %v.\n", err)
 	}
 	return err == nil
+}
+
+// get asks for a page, and returns its size. An error status is an error.
+func get(ctx context.Context, client http.Client, url string) (size int64, err error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 400 {
+		return 0, errors.New(response.Status)
+	}
+	return io.Copy(io.Discard, response.Body)
 }

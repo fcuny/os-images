@@ -76,24 +76,9 @@ func (u updater) serve(ctx context.Context, image, target string) error {
 // signed with any key in /usr/lib/verity.d, so this file keeps one site's key from replacing another site, and
 // an old image from coming back under a newer name.
 func inspectStatic(mounted, name, version string) (string, error) {
-	// Caddy follows links, which could lead to its own private keys. First, so that what follows doesn't
-	// follow one either.
-	special := false
-	err := filepath.WalkDir(mounted, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !entry.IsDir() && !entry.Type().IsRegular() {
-			special = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	if special {
-		return "it has more than files and directories", nil
+	// First, so that what follows doesn't follow a link either.
+	if problem, err := onlyFiles(mounted); err != nil || problem != "" {
+		return problem, err
 	}
 	inside, err := identity(filepath.Join(mounted, "image-release"))
 	if err != nil {
@@ -106,4 +91,20 @@ func inspectStatic(mounted, name, version string) (string, error) {
 		return fmt.Sprintf("it has no %s/index.html", name), nil
 	}
 	return "", nil
+}
+
+// onlyFiles says if a mounted image has something else than files and directories. Caddy follows links, which could
+// lead to its own private keys.
+func onlyFiles(mounted string) (problem string, err error) {
+	err = filepath.WalkDir(mounted, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			problem = "it has more than files and directories"
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return problem, err
 }

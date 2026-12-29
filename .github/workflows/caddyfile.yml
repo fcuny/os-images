@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Publish the blog's Caddy configuration in a signed image, without a new OS image. The blog's VM downloads it
+# within about five minutes, and goes back to the one it had if it doesn't work (images/blog/README.md).
+#
+# It waits for a reviewer's approval in the caddyfile-signing environment: this key can make Caddy publish
+# anything that Caddy can read, its private keys included.
+name: caddyfile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - images/blog/rootfs/etc/caddy/Caddyfile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer configuration replaces one that still waits for its approval.
+concurrency:
+  group: caddyfile
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    # It holds the signing key, and it's the only environment that Google Cloud lets write to the configuration's
+    # bucket. Only main can use it.
+    environment: caddyfile-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: another workflow could have written it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Before the key is on this machine. Without cgo, it also runs in the container that packs the image.
+      - name: Build the site-image command
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/bin/" ./cmd/site-image
+
+      # The version is the time of the commit, as in the OS image (bootc-sealed-image.yml): the VM uses the
+      # configuration of the most recent one.
+      - name: Build the signed image
+        env:
+          SIGNING_KEY: ${{ secrets.CADDYFILE_SIGNING_KEY }}
+        run: |
+          version=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd)
+          "$RUNNER_TEMP/bin/site-image" caddyfile . "$version" "$RUNNER_TEMP/caddyfile-image"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: fcuny-blog
+          workload_identity_provider: projects/396377749638/locations/global/workloadIdentityPools/github/providers/caddyfile
+
+      - name: Upload the image
+        run: |
+          "$RUNNER_TEMP/bin/site-image" publish caddyfile "$RUNNER_TEMP/caddyfile-image"
