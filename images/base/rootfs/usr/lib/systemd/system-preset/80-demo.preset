@@ -2,3 +2,7 @@
 # automatic updates, which pull, stage and reboot on a timer. This
 # image updates by hand, so each step shows.
 disable bootc-fetch-apply-updates.timer
+# Debian's daily package updates. Packages change with the image, and both
+# services fail without /var/lib/apt, which the image doesn't have.
+disable apt-daily.timer
+disable apt-daily-upgrade.timer
