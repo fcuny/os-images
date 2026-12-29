@@ -115,6 +115,36 @@ func TestBuildRefuses(t *testing.T) {
 	}
 }
 
+func TestCaddyfile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "repo/images/blog/caddyfile-signing.crt", "certificate")
+	write(t, "repo/images/blog/rootfs/etc/caddy/Caddyfile", "configuration")
+	for version, good := range map[string]bool{"20261229002944": true, "": false, "9": false, "../../20261229002944": false} {
+		t.Setenv("SIGNING_KEY", "the key")
+		calls := 0
+		err := siteImage(t.Context(), func(_ context.Context, _ io.Writer, name string, args ...string) error {
+			calls++
+			in := mounts(args)
+			for file, want := range map[string]string{"Caddyfile": "configuration", "image-release": "IMAGE_ID=caddyfile\nIMAGE_VERSION=" + version + "\n"} {
+				if data, err := os.ReadFile(filepath.Join(in["/tree"], file)); err != nil || string(data) != want {
+					t.Errorf("%s is %q, %v", file, data, err)
+				}
+			}
+			if name != "docker" || filepath.Base(in["/crt"]) != "caddyfile-signing.crt" || args[len(args)-1] != "caddyfile_"+version+".raw" {
+				t.Errorf("ran %s %q", name, args)
+			}
+			return nil
+		}, io.Discard, []string{"caddyfile", "repo", version, "out"})
+		if (err == nil) != good || (calls == 1) != good {
+			t.Errorf("version %q: got %v after %d calls", version, err, calls)
+		}
+	}
+	// Not where fcuny.net's CI can write.
+	if got := folder("caddyfile"); got != "gs://fcuny-blog-caddyfile/caddyfile/" {
+		t.Errorf("published in %s", got)
+	}
+}
+
 func TestPublish(t *testing.T) {
 	const folder = "gs://fcuny-blog-site/cpuids/"
 	for _, test := range []struct {

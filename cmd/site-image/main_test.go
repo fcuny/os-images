@@ -18,7 +18,7 @@ import (
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"pack"}, {"pack", "tree", "key", "cert"}, {"pack", "a", "b", "c", "d", "e"}, {"tree", "key", "cert", "out", "more"},
-		{"build", "repo", "name", "dir"}, {"publish", "name"}, {"publish", "name", "out", "more"}} {
+		{"build", "repo", "name", "dir"}, {"caddyfile", "repo", "version"}, {"publish", "name"}, {"publish", "name", "out", "more"}} {
 		err := siteImage(t.Context(), func(context.Context, io.Writer, string, ...string) error {
 			t.Errorf("%q: ran a program", args)
 			return nil

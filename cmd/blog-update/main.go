@@ -7,6 +7,9 @@
 //	blog-update site          the website (site-update.service)
 //	blog-update server        the website's server (server-update.service)
 //	blog-update static NAME   a static site with its own image (image-update@NAME.service)
+//	blog-update caddyfile     Caddy's configuration (caddyfile-update.service)
+//
+//	blog-update caddyfile check   not an update: checks the configuration before Caddy starts (caddyfile-check.service)
 //
 // A refused image is deleted, and the part keeps the one it has. The file refused then says why, for the status
 // page (cmd/blog-status).
@@ -21,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"fcuny.net/os-images/internal/run"
 )
@@ -28,13 +32,16 @@ import (
 const usage = run.UsageError(`blog-update PART
   site          update the website
   server        update the website's server
-  static NAME   update the static site NAME`)
+  static NAME   update the static site NAME
+  caddyfile     update Caddy's configuration
+  caddyfile check   check that Caddy can start with the configuration it has`)
 
 func main() {
 	run.Main("blog-update", func(ctx context.Context, args []string) error {
 		u := updater{
 			command: run.Command, stdout: os.Stdout, stderr: os.Stderr,
 			dir: os.Getenv("STATE_DIRECTORY"), runtime: os.Getenv("RUNTIME_DIRECTORY"), socket: "/run/blog-server.sock",
+			osRelease: "/usr/lib/os-release", caddyAddress: localCaddy, pause: time.Second,
 		}
 		return u.update(ctx, args)
 	})
@@ -46,6 +53,9 @@ type updater struct {
 	dir            string // where the images are
 	runtime        string // where they're mounted to be checked
 	socket         string // the server's
+	osRelease      string
+	caddyAddress   func(address string) string // where to find Caddy for an address
+	pause          time.Duration               // between two questions to Caddy
 }
 
 func (u updater) update(ctx context.Context, args []string) error {
@@ -54,7 +64,8 @@ func (u updater) update(ctx context.Context, args []string) error {
 		part = args[0]
 	}
 	switch {
-	case part == "site" && len(args) == 1, part == "server" && len(args) == 1, part == "static" && len(args) == 2:
+	case part == "site" && len(args) == 1, part == "server" && len(args) == 1, part == "static" && len(args) == 2,
+		part == caddyfileName && (len(args) == 1 || len(args) == 2 && args[1] == "check"):
 	default:
 		return usage
 	}
@@ -64,6 +75,11 @@ func (u updater) update(ctx context.Context, args []string) error {
 	switch part {
 	case "server":
 		return u.server(ctx)
+	case caddyfileName:
+		if len(args) == 2 {
+			return u.checkCaddyfile(ctx)
+		}
+		return u.caddyfile(ctx)
 	case "static":
 		name := args[1]
 		return u.site(ctx, name, "/usr/share/blog-sites/"+name, func(mounted, version string) (string, error) {

@@ -1,0 +1,11 @@
+[Unit]
+Description=Update Caddy's configuration
+Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
+Wants=network-online.target
+After=network-online.target caddy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/blog/blog-update caddyfile
+StateDirectory=blog/caddyfile
+RuntimeDirectory=blog-caddyfile-update

@@ -139,7 +139,8 @@ func (b *blog) mustUpdate(args ...string) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"help"}, {"site", "x"}, {"server", "x"}, {"static"}, {"static", "a", "b"}} {
+	for _, args := range [][]string{nil, {"help"}, {"site", "x"}, {"server", "x"}, {"static"}, {"static", "a", "b"},
+		{"caddyfile", "x"}, {"caddyfile", "check", "x"}} {
 		b := newBlog(t)
 		if want := run.UsageError(""); !errors.As(b.update(t.Context(), args), &want) || len(b.calls) != 0 {
 			t.Errorf("%q: ran %q, want the usage", args, b.calls)
@@ -348,10 +349,10 @@ func TestServer(t *testing.T) {
 
 	b.serverImage("server_1.raw", "1")
 	b.mustUpdate("server")
-	b.has("current.raw", "server_1.raw")
+	b.has("current.raw", "server_1.raw", "used_server_1.raw")
 	b.serverImage("server_2.raw", "2")
 	b.mustUpdate("server")
-	b.has("current.raw", "previous.raw", "server_1.raw", "server_2.raw")
+	b.has("current.raw", "previous.raw", "server_1.raw", "server_2.raw", "used_server_1.raw", "used_server_2.raw")
 	if b.read("current.raw") != b.read("server_2.raw") || b.read("previous.raw") != b.read("server_1.raw") {
 		t.Error("not server 2, or not 1 to go back to")
 	}
@@ -389,7 +390,7 @@ func TestFirstServerBroken(t *testing.T) {
 	b.listen("server_1.raw")
 	b.serverImage("server_1.raw", "1")
 	b.mustUpdate("server")
-	b.has("rejected", "server_1.raw")
+	b.has("rejected", "server_1.raw", "used_server_1.raw")
 	if last := b.calls[len(b.calls)-1]; last != "systemctl stop blog-server.socket blog-server.service" {
 		t.Errorf("last ran %q", last)
 	}

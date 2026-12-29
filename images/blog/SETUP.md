@@ -91,6 +91,14 @@ gcloud storage buckets create gs://fcuny-blog-site --project $PROJECT --location
 gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-site --member allUsers --role roles/storage.objectViewer
 ```
 
+The bucket of Caddy's configuration. It's apart from the website's, where fcuny.net's CI can write anywhere:
+
+```sh
+gcloud storage buckets create gs://fcuny-blog-caddyfile --project $PROJECT --location $REGION \
+    --uniform-bucket-level-access --soft-delete-duration 0s
+gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-caddyfile --member allUsers --role roles/storage.objectViewer
+```
+
 The bucket that `gce image` uploads disks to, for GCE to import. GCE keeps its own copy of an image, so uploads go after 7 days:
 
 ```sh
@@ -157,15 +165,27 @@ gcloud artifacts repositories add-iam-policy-binding os --project $PROJECT --loc
     --member "principalSet://iam.googleapis.com/$pool/attribute.repository_id/1467977480"
 ```
 
+os-images also uploads Caddy's configuration, from its `caddyfile-signing` environment. Its attribute has another name, `caddyfile_repository_id`: with `repository_id`, each of the two environments would get the other's access too.
+
+```sh
+gcloud iam workload-identity-pools providers create-oidc caddyfile --project $PROJECT --location global \
+    --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
+    --attribute-mapping 'google.subject=assertion.sub,attribute.caddyfile_repository_id=assertion.repository_id' \
+    --attribute-condition "assertion.repository_id == '1467977480' && assertion.environment == 'caddyfile-signing'"
+gcloud storage buckets add-iam-policy-binding gs://fcuny-blog-caddyfile --role roles/storage.objectUser \
+    --member "principalSet://iam.googleapis.com/$pool/attribute.caddyfile_repository_id/1467977480"
+```
+
 ## 5. Signing keys
 
-Five keys, each with its private half in a GitHub environment secret and in 1Password, and its public half committed:
+Six keys, each with its private half in a GitHub environment secret and in 1Password, and its public half committed:
 
 | Key | Signs | Secret | Public half |
 |---|---|---|---|
 | Site | the website images | fcuny.net `site-signing` / `SITE_SIGNING_KEY` | `images/blog/site-signing.crt` |
 | cheeseboard | its images | cheeseboard `site-signing` / `SITE_SIGNING_KEY` | `images/blog/cheeseboard-signing.crt` |
 | cpuids | its images | cpuids `site-signing` / `SITE_SIGNING_KEY` | `images/blog/cpuids-signing.crt` |
+| caddyfile | Caddy's configuration | os-images `caddyfile-signing` / `CADDYFILE_SIGNING_KEY` | `images/blog/caddyfile-signing.crt` |
 | Secure Boot | the UKI and systemd-boot | os-images `blog-secureboot` / `SECUREBOOT_KEY` | `images/blog/secureboot.crt` |
 | PCR | the boot measurements that unlock `/var` | os-images `blog-secureboot` / `PCR_SIGNING_KEY` | `images/blog/pcr-signing.pem` |
 
@@ -210,6 +230,19 @@ for name in cheeseboard cpuids; do
 done
 ```
 
+The key and the environment of Caddy's configuration, which waits for an approval, like an OS build:
+
+```sh
+openssl req -new -x509 -newkey rsa:2048 -nodes -days 36500 -subj '/CN=fcuny.net caddyfile/' \
+    -keyout caddyfile-signing.key -out caddyfile-signing.crt
+gh api -X PUT repos/fcuny/os-images/environments/caddyfile-signing --input - <<EOF
+{"reviewers":[{"type":"User","id":$(gh api user -q .id)}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+EOF
+gh api -X POST repos/fcuny/os-images/environments/caddyfile-signing/deployment-branch-policies -f name=main -f type=branch
+gh secret set CADDYFILE_SIGNING_KEY --repo fcuny/os-images --env caddyfile-signing < caddyfile-signing.key
+op document create caddyfile-signing.key --title "fcuny.net caddyfile signing key" --vault Private --tags blog
+```
+
 Keep the private keys in 1Password, check that the copy there matches, and delete the files:
 
 ```sh
@@ -218,14 +251,14 @@ op document create secureboot.key --title "fcuny.net blog Secure Boot key" --vau
 op document create pcr.key --title "fcuny.net blog PCR signing key" --vault Private --tags blog
 [ "$(op document get 'fcuny.net site signing key' | openssl pkey -pubout | shasum -a 256)" = \
   "$(openssl x509 -in site-signing.crt -noout -pubkey | shasum -a 256)" ] && echo match
-for name in cheeseboard cpuids; do
+for name in cheeseboard cpuids caddyfile; do
     [ "$(op document get "fcuny.net $name signing key" | openssl pkey -pubout | shasum -a 256)" = \
       "$(openssl x509 -in "$name-signing.crt" -noout -pubkey | shasum -a 256)" ] && echo "$name match"
 done
-rm site-signing.key secureboot.key pcr.key cheeseboard-signing.key cpuids-signing.key
+rm site-signing.key secureboot.key pcr.key cheeseboard-signing.key cpuids-signing.key caddyfile-signing.key
 ```
 
-Commit the three public halves to `images/blog`. Never make a new certificate for an existing key: its serial number and fingerprint change, and what trusts the old one refuses it. Changing a key means a new OS image, and for the Secure Boot key a new GCE image too, since the firmware's keys come from the image.
+Commit the public halves to `images/blog`. Never make a new certificate for an existing key: its serial number and fingerprint change, and what trusts the old one refuses it. Changing a key means a new OS image, and for the Secure Boot key a new GCE image too, since the firmware's keys come from the image.
 
 ## 6. The first run
 

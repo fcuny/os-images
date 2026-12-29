@@ -105,7 +105,7 @@ func (t *test) newVM(disk string) *vm {
 // /usr/lib. They download from the stand-in for the bucket.
 func (t *test) transfers() string {
 	var lines strings.Builder
-	for _, name := range []string{"site", "server", "cheeseboard", "cpuids"} {
+	for _, name := range []string{"site", "server", "cheeseboard", "cpuids", "caddyfile"} {
 		file := "sysupdate." + name + ".d/10-" + name + ".transfer"
 		content := transfer(string(t.read(filepath.Join(t.blog, "rootfs/usr/lib", file))))
 		fmt.Fprintf(&lines, "f+ /run/%s 0644 root root - %s\n", file, strings.ReplaceAll(content, "\n", `\n`))

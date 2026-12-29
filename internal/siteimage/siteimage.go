@@ -14,6 +14,10 @@ import (
 // Current is the image in use: a symbolic link for a site, and a hard link for the server.
 const Current = "current.raw"
 
+// Used starts the name of a second hard link to an image that current.raw is or was a hard link to. systemd-sysupdate
+// deletes old images by name, also the one in use, whose version would then be lost.
+const Used = "used_"
+
 // List is the files of the images called name in dir, newest first.
 func List(dir, name string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
@@ -49,6 +53,9 @@ func Same(a, b string) bool {
 	y, err := os.Stat(b)
 	return err == nil && os.SameFile(x, y)
 }
+
+// Newer says if the version a is newer than b.
+func Newer(a, b string) bool { return compare(a, b) > 0 }
 
 // compare orders versions like sort -V does: the numbers in them by their value, and the rest as text.
 func compare(a, b string) int {

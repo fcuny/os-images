@@ -133,6 +133,8 @@ func TestReport(t *testing.T) {
 	}
 	write(t, dir+"/server/rejected", "server_4.raw\n")
 	write(t, dir+"/sites/cpuids/x", "")
+	write(t, dir+"/caddyfile/caddyfile_7.raw", "7")
+	write(t, dir+"/caddyfile/rejected", "caddyfile_7.raw\n")
 
 	const when = "Mon 2026-12-28 19:13:41 UTC"
 	m := machine{osRelease: dir + "/os-release", blog: dir, command: systemctl(map[string]string{
@@ -153,6 +155,8 @@ func TestReport(t *testing.T) {
 		"",
 		"PART         VERSION          LAST CHECK                   RESULT",
 		"os           8                not since boot               ",
+		"caddyfile    in the OS image  not since boot               ",
+		"             refused caddyfile_7.raw: it doesn't work",
 		"site         9                Mon 2026-12-28 19:13:41 UTC  success",
 		"             refused site_11.raw: its signature doesn't check out",
 		"server       2                Mon 2026-12-28 19:13:41 UTC  exit-code",
@@ -162,6 +166,29 @@ func TestReport(t *testing.T) {
 	}, "\n")
 	if got := m.report(t.Context()); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// systemd-sysupdate keeps three images, and can delete the one in use if the newer ones don't work.
+func TestReportAfterBadImages(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"caddyfile", "server"} {
+		write(t, dir+"/"+name+"/used_"+name+"_6.raw", "6")
+		write(t, dir+"/"+name+"/used_"+name+"_5.raw", "5")
+		if err := os.Link(dir+"/"+name+"/used_"+name+"_6.raw", dir+"/"+name+"/current.raw"); err != nil {
+			t.Fatal(err)
+		}
+		for _, version := range []string{"8", "9", "10"} {
+			write(t, dir+"/"+name+"/"+name+"_"+version+".raw", version)
+		}
+		write(t, dir+"/"+name+"/rejected", name+"_10.raw\n")
+	}
+	m := machine{blog: dir, command: systemctl(nil, "")}
+	got := m.report(t.Context())
+	for _, want := range []string{"\ncaddyfile    6 ", "\nserver       6 ", "refused caddyfile_10.raw: it doesn't work", "refused server_10.raw: it didn't answer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
 	}
 }
 

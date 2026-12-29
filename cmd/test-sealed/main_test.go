@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -191,6 +193,28 @@ func TestDuring(t *testing.T) {
 	}
 }
 
+func TestAskAgain(t *testing.T) {
+	closed := fmt.Errorf("asking: %w", io.EOF)
+	for _, test := range []struct {
+		errs []error // of each question
+		want error
+	}{
+		{errs: []error{nil}},
+		{errs: []error{closed, nil}},
+		{errs: []error{closed, closed}, want: closed},
+		{errs: []error{errors.ErrUnsupported}, want: errors.ErrUnsupported},
+	} {
+		asked, again := 0, 0
+		_, err := askAgain(func() (string, error) {
+			asked++
+			return "", test.errs[asked-1]
+		}, &again)
+		if err != test.want || asked != len(test.errs) || again != asked-1 {
+			t.Errorf("%v: got %v, asked %d times, %d again", test.errs, err, asked, again)
+		}
+	}
+}
+
 // A change that fails the test must not leave the questions running.
 func TestDuringFailure(t *testing.T) {
 	run := &test{}
@@ -214,11 +238,13 @@ func TestBlogFiles(t *testing.T) {
 	if version := caddyVersion(string(run.read(filepath.Join(run.blog, "Containerfile")))); !strings.HasPrefix(version, "v2.") {
 		t.Errorf("Caddy's version is %q", version)
 	}
+	run.work = t.TempDir()
+	run.packCaddyfiles(func(string, string, string) {}) // It fails if a change doesn't change anything.
 	lines := strings.Split(strings.TrimSuffix(run.transfers(), "\n"), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 5 {
 		t.Fatalf("got %q", lines)
 	}
-	for i, path := range []string{"", "server/", "cheeseboard/", "cpuids/"} {
+	for i, path := range []string{"", "server/", "cheeseboard/", "cpuids/", "caddyfile/"} {
 		if !strings.HasPrefix(lines[i], "f+ /run/sysupdate.") || strings.Contains(lines[i], "https://") ||
 			!strings.Contains(lines[i], `\nPath=http://10.0.2.2:9000/`+path+`\n`) || !strings.HasSuffix(lines[i], `\n`) {
 			t.Errorf("the transfer of %q is %s", path, lines[i])
