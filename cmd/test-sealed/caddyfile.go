@@ -3,10 +3,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // commitTimes are when the commits of the OS image's versions were made. The configurations below have such a time as
@@ -64,6 +67,18 @@ func (t *test) packCaddyfiles(pack func(dir, key, image string)) {
 	}
 }
 
+// askAgain asks a second time, at once, if the connection was closed without an answer, as browsers do. When Caddy
+// reloads, it can close a connection that it has just accepted. That's in Caddy itself: it also happens over plain
+// HTTP, and with a socket that stays open during the reload.
+func askAgain(ask func() (string, error), again *int) (string, error) {
+	text, err := ask()
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+		*again++
+		return ask()
+	}
+	return text, err
+}
+
 // checkCaddyfile updates Caddy's configuration.
 func (t *test) checkCaddyfile() {
 	const journal = "-u caddyfile-update -u caddyfile-check -u caddy"
@@ -92,8 +107,11 @@ func (t *test) checkCaddyfile() {
 	uses("")
 	t.statusHas(`^caddyfile +in the OS image +.*success$`)
 
-	seen := during(func() (string, error) { return page(t.siteNames[0]) }, func() { update("6") })
-	fmt.Println("During the reload:")
+	again := 0
+	seen := during(func() (string, error) {
+		return askAgain(func() (string, error) { return page(t.siteNames[0]) }, &again)
+	}, func() { update("6") })
+	fmt.Printf("During the reload, with %d asked again:\n", again)
 	t.onlySaw(seen, "requests failed while Caddy's configuration changed", "Server 5")
 	uses("6")
 	t.statusHas(`^caddyfile +6 .*success$`)

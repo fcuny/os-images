@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -188,6 +190,28 @@ func TestDuring(t *testing.T) {
 	}
 	if stops(func() { run.onlySaw(nil, "requests failed", "old") }) == "" {
 		t.Error("no answers at all is fine")
+	}
+}
+
+func TestAskAgain(t *testing.T) {
+	closed := fmt.Errorf("asking: %w", io.EOF)
+	for _, test := range []struct {
+		errs []error // of each question
+		want error
+	}{
+		{errs: []error{nil}},
+		{errs: []error{closed, nil}},
+		{errs: []error{closed, closed}, want: closed},
+		{errs: []error{errors.ErrUnsupported}, want: errors.ErrUnsupported},
+	} {
+		asked, again := 0, 0
+		_, err := askAgain(func() (string, error) {
+			asked++
+			return "", test.errs[asked-1]
+		}, &again)
+		if err != test.want || asked != len(test.errs) || again != asked-1 {
+			t.Errorf("%v: got %v, asked %d times, %d again", test.errs, err, asked, again)
+		}
 	}
 }
 
