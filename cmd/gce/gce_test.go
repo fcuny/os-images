@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/pem"
@@ -55,7 +56,9 @@ func (r *recorder) run(_ context.Context, stdout io.Writer, name string, args ..
 
 // clearEnv removes the settings that the person running the tests may have.
 func clearEnv(t *testing.T) {
-	for _, name := range []string{"GCE_PROJECT", "GCE_ZONE", "GCE_BUCKET", "DISK_TAR", "CERT", "BOOTC_REGISTRY", "PORT"} {
+	for _, name := range []string{
+		"GCE_PROJECT", "GCE_ZONE", "GCE_BUCKET", "DISK_TAR", "CERT", "BOOTC_REGISTRY", "PORT", "PYTHONUNBUFFERED",
+	} {
 		t.Setenv(name, "")
 	}
 }
@@ -244,7 +247,7 @@ func TestVMWithoutAddress(t *testing.T) {
 }
 
 // fakeTunnel is `gcloud compute start-iap-tunnel`, with the VM at its other end. It says in a file that it was
-// told to stop.
+// told to stop. Like Python, it holds back what it prints until it ends, unless PYTHONUNBUFFERED is set.
 func fakeTunnel() {
 	mode := os.Getenv("FAKE_TUNNEL")
 	if mode == "refused" {
@@ -267,7 +270,12 @@ func fakeTunnel() {
 		fmt.Fprintln(w, strings.Join(os.Args[1:], " "))
 	}))
 	fmt.Fprintln(os.Stderr, "Testing if tunnel connection works.")
-	fmt.Fprintf(os.Stderr, "Listening on port [%s].\n", address)
+	stdout := bufio.NewWriter(os.Stdout)
+	defer stdout.Flush()
+	fmt.Fprintf(stdout, "Listening on port [%s].\n", address)
+	if os.Getenv("PYTHONUNBUFFERED") != "" {
+		stdout.Flush()
+	}
 	<-stop
 	if err := os.WriteFile(os.Getenv("FAKE_TUNNEL_STOPPED"), nil, 0o644); err != nil {
 		os.Exit(1)

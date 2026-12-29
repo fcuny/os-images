@@ -51,6 +51,9 @@ func openTunnel(ctx context.Context, c config, port string) (stop func(), err er
 	log := newWatcher("Listening on port")
 	tunnel := exec.CommandContext(ctx, "gcloud", "compute", "start-iap-tunnel", "blog", "8081",
 		"--project", c.project, "--zone", c.zone, "--local-host-port", "localhost:"+port)
+	// gcloud is a Python program. Without this, it holds back the line that log waits for, because its output
+	// isn't a terminal.
+	tunnel.Env = append(os.Environ(), "PYTHONUNBUFFERED=1")
 	tunnel.Stdout, tunnel.Stderr = log, log
 	tunnel.Cancel = func() error { return tunnel.Process.Signal(syscall.SIGTERM) }
 	tunnel.WaitDelay = 5 * time.Second
