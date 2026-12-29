@@ -151,6 +151,10 @@ func (t *test) run() {
 	t.vm.boot("ours")
 	t.check(1)
 	t.sh("echo kept > /var/lib/marker")
+	// They'd fail hours after the boot, too late for this test to see it.
+	if timers := t.sh("systemctl list-timers --all --no-legend 'apt-*'"); timers != "" {
+		t.fail("apt's timers are on: %s", timers)
+	}
 
 	t.step("Updating the website")
 	t.checkSite()
