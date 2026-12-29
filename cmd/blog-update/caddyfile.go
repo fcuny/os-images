@@ -74,7 +74,7 @@ func (u updater) caddyfile(ctx context.Context) error {
 func (u updater) load(ctx context.Context, image string) error {
 	if u.command(ctx, u.stdout, "systemctl", "-q", "is-active", caddyService) != nil {
 		// It's checked when Caddy starts.
-		return u.link(image, siteimage.Current)
+		return u.use(image, caddyfileName)
 	}
 	// Caddy may have no certificate yet on a new machine. That's not the configuration's fault.
 	answered := u.answersAt(ctx, homePage)
@@ -86,7 +86,7 @@ func (u updater) load(ctx context.Context, image string) error {
 		}
 		goBack = func() error { return u.link(previous, siteimage.Current) }
 	}
-	if err := u.link(image, siteimage.Current); err != nil {
+	if err := u.use(image, caddyfileName); err != nil {
 		return err
 	}
 	// systemd runs `caddy reload` with its own mounts, so that one sees the new image. Caddy checks all of the

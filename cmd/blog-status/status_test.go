@@ -169,6 +169,29 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// systemd-sysupdate keeps three images, and can delete the one in use if the newer ones don't work.
+func TestReportAfterBadImages(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"caddyfile", "server"} {
+		write(t, dir+"/"+name+"/used_"+name+"_6.raw", "6")
+		write(t, dir+"/"+name+"/used_"+name+"_5.raw", "5")
+		if err := os.Link(dir+"/"+name+"/used_"+name+"_6.raw", dir+"/"+name+"/current.raw"); err != nil {
+			t.Fatal(err)
+		}
+		for _, version := range []string{"8", "9", "10"} {
+			write(t, dir+"/"+name+"/"+name+"_"+version+".raw", version)
+		}
+		write(t, dir+"/"+name+"/rejected", name+"_10.raw\n")
+	}
+	m := machine{blog: dir, command: systemctl(nil, "")}
+	got := m.report(t.Context())
+	for _, want := range []string{"\ncaddyfile    6 ", "\nserver       6 ", "refused caddyfile_10.raw: it doesn't work", "refused server_10.raw: it didn't answer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
+
 func TestReportOfNewMachine(t *testing.T) {
 	m := machine{blog: t.TempDir(), command: systemctl(nil, "")}
 	got := m.report(t.Context())

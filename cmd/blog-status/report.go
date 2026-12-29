@@ -70,10 +70,12 @@ func (m machine) image(ctx context.Context, out io.Writer, name, dir, unit strin
 	if name == "caddyfile" {
 		version, problem = "in the OS image", "it doesn't work" // The OS image has its own.
 	}
-	for _, image := range images {
-		if siteimage.Same(filepath.Join(dir, image), filepath.Join(dir, siteimage.Current)) {
-			version = siteimage.Version(image, name)
-			break
+	for _, prefix := range []string{name, siteimage.Used + name} {
+		files, _ := siteimage.List(dir, prefix)
+		for _, file := range files {
+			if siteimage.Same(filepath.Join(dir, file), filepath.Join(dir, siteimage.Current)) {
+				version = siteimage.Version(file, prefix)
+			}
 		}
 	}
 	refused := read(filepath.Join(dir, "refused"))

@@ -84,7 +84,7 @@ func (u updater) startNewest(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := u.link(image, siteimage.Current); err != nil {
+	if err := u.use(image, serverName); err != nil {
 		return err
 	}
 	fmt.Fprintf(u.stdout, "Starting %s.\n", image)
@@ -137,6 +137,29 @@ func (u updater) link(from, to string) error {
 		return err
 	}
 	return os.Rename(to+".new", to)
+}
+
+// use makes current.raw the image, one of those called name. The image also gets a name with its version that stays
+// for as long as it's in use, or the one to go back to.
+func (u updater) use(image, name string) error {
+	if err := u.link(image, siteimage.Used+image); err != nil {
+		return err
+	}
+	if err := u.link(image, siteimage.Current); err != nil {
+		return err
+	}
+	used, err := siteimage.List(u.dir, siteimage.Used+name)
+	if err != nil {
+		return err
+	}
+	for _, file := range used {
+		if !siteimage.Same(u.path(file), u.path(siteimage.Current)) && !siteimage.Same(u.path(file), u.path(previous)) {
+			if err := remove(u.path(file)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // restart restarts the server. Whether it worked is for answers to say.

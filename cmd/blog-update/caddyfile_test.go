@@ -136,6 +136,18 @@ func TestCaddyfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.uses("eleven")
+	c.publish("12", "unusable")
+	c.mustUpdate("caddyfile")
+	c.uses("eleven")
+	// The version in use, and the one that didn't work until the next change.
+	c.has("caddyfile_10.raw", "caddyfile_12.raw", "caddyfile_4.raw", "caddyfile_5.raw", "current.raw", "previous.raw", "rejected",
+		"used_caddyfile_11.raw", "used_caddyfile_12.raw")
+	c.publish("13", "thirteen")
+	c.mustUpdate("caddyfile")
+	c.uses("thirteen")
+	if used, _ := filepath.Glob(c.path("used_*")); len(used) != 2 || filepath.Base(used[0]) != "used_caddyfile_11.raw" {
+		t.Errorf("kept %q", used)
+	}
 }
 
 func TestCaddyfileGoesBack(t *testing.T) {
@@ -190,7 +202,7 @@ func TestCaddyfileWithoutCaddy(t *testing.T) {
 	c.fail["systemctl -q is-active caddy.service"] = true
 	c.publish("6", "six")
 	c.mustUpdate("caddyfile")
-	c.has("caddyfile_6.raw", "current.raw")
+	c.has("caddyfile_6.raw", "current.raw", "used_caddyfile_6.raw")
 	if c.count(reloadCaddy) != 0 {
 		t.Error("reloads a stopped Caddy")
 	}
@@ -236,7 +248,7 @@ func TestCaddyfileStopped(t *testing.T) {
 	if err := c.update(ctx, []string{"caddyfile"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
-	c.has("caddyfile_6.raw")
+	c.has("caddyfile_6.raw", "used_caddyfile_6.raw")
 }
 
 func TestCheckCaddyfile(t *testing.T) {

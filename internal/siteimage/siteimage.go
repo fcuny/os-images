@@ -14,6 +14,10 @@ import (
 // Current is the image in use: a symbolic link for a site, and a hard link for the server.
 const Current = "current.raw"
 
+// Used starts the name of a second hard link to an image that current.raw is or was a hard link to. systemd-sysupdate
+// deletes old images by name, also the one in use, whose version would then be lost.
+const Used = "used_"
+
 // List is the files of the images called name in dir, newest first.
 func List(dir, name string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
