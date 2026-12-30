@@ -52,5 +52,5 @@ jobs:
           options=()
           [ "$DRY_RUN" != true ] || options+=(--dry-run=full)
           docker run --rm -e RENOVATE_TOKEN \
-              ghcr.io/renovatebot/renovate:45.57.0@sha256:bd340e80c21aa82141ee3d6c5514ab161cb373caa92e38dde32cf4268a26a392 \
+              ghcr.io/renovatebot/renovate:45.60.2@sha256:696c7da27d3238a921d286eb2fa153394c90b94f6be636151b0426cd2b4198f8 \
               renovate --onboarding=false "${options[@]}" "$GITHUB_REPOSITORY"
