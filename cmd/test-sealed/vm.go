@@ -73,7 +73,9 @@ func (t *test) newVM(disk string) *vm {
 		"tmpfiles.extra":                        t.transfers(),
 		// Caddy signs its own certificate for the site's name: the test never asks Let's Encrypt for one, which
 		// would check the real machine and fail.
-		"systemd.unit-dropin.caddy.service": "[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n",
+		"systemd.unit-dropin.caddy.service": "[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n" +
+			// The test's requests come from the host, which has a private address here.
+			"IPAddressAllow=10.0.2.2\n",
 	} {
 		m.credentials = append(m.credentials, "-smbios", "type=11,value=io.systemd.credential.binary:"+name+"="+b64(content))
 	}
