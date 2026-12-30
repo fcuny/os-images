@@ -3,13 +3,13 @@
 # Only the builds use this file: the images keep Debian's own sources. The suites are the ones of
 # /etc/apt/sources.list.d/debian.sources in Debian's image.
 Types: deb
-URIs: https://snapshot.debian.org/archive/debian/20261227T143254Z
+URIs: https://snapshot.debian.org/archive/debian/20261229T144018Z
 Suites: forky forky-updates
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
 Types: deb
-URIs: https://snapshot.debian.org/archive/debian-security/20261227T143254Z
+URIs: https://snapshot.debian.org/archive/debian-security/20261229T144018Z
 Suites: forky-security
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
