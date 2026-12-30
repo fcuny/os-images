@@ -6,6 +6,7 @@ A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's
 - **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` doesn't allow.
 - **Caddy**, serving `fcuny.net` and `vm.fcuny.net` over HTTPS, with certificates from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes. It runs confined (`caddy.service.d/40-sandbox.conf`): it can only write its certificates, has no privilege but to listen on ports 80 and 443, and systemd starts it again when it dies.
 
+- **Less of the kernel within reach.** `io_uring` is off (`sysctl.d/50-blog.conf`), and once the machine is up, the kernel takes no more modules until the next boot (`lock-modules.service`). A new feature that needs a module has to add it to that service, or it only works in the first seconds after a boot.
 - **The website comes as a signed image**, separate from the OS. See below.
 
 ## The website
