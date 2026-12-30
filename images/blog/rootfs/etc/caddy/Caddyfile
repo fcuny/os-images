@@ -4,6 +4,10 @@
 # A change on main reaches the machine without a new OS image: the caddyfile
 # workflow publishes it (images/blog/README.md).
 {
+	# Not HTTP/3, which is over UDP: the firewall only lets in TCP.
+	servers {
+		protocols h1 h2
+	}
 	# Empty on the machine. The boot test sets it to local_certs, so that
 	# Caddy signs its own certificate instead of asking Let's Encrypt for one.
 	{$CADDY_GLOBAL_OPTIONS}
