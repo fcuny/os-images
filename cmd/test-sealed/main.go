@@ -19,6 +19,7 @@
 //     rolled back, and Caddy serves the static site when the server is down
 //   - Caddy takes a new configuration without a restart, goes back from one that doesn't work, and uses the OS
 //     image's own if that one is more recent, or if it can't start with the other
+//   - Caddy runs confined, and comes back when it dies
 //
 // OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 //
@@ -165,6 +166,8 @@ func (t *test) run() {
 
 	t.step("Updating Caddy's configuration")
 	t.checkCaddyfile()
+	t.step("Checking Caddy's sandbox")
+	t.checkSandbox()
 
 	t.step("Rebooting")
 	t.vm.reboot()

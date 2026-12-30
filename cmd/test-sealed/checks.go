@@ -116,6 +116,34 @@ func caddyVersion(containerfile string) string {
 	return ""
 }
 
+// checkSandbox checks that Caddy can do little on the machine, and that systemd starts it again when it dies.
+func (t *test) checkSandbox() {
+	// systemd scores a unit from 0 to 10. The threshold is ten times that. Caddy's package alone gets 8.8.
+	if output, status := t.vm.run("systemd-analyze security --no-pager --threshold=20 caddy.service"); status != 0 {
+		t.fail("Caddy isn't confined enough:\n%s", output)
+	}
+	const caddyPID = "systemctl show -P MainPID caddy"
+	pid := t.sh(caddyPID)
+	// Only CAP_NET_BIND_SERVICE, no new privileges, and a filter for system calls.
+	want := "CapEff:0000000000000400 NoNewPrivs:1 Seccomp:2"
+	if got := t.sh(`echo $(grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/` + pid + `/status | tr -d '\t')`); got != want {
+		t.fail("Caddy has other privileges: %s, not %s", got, want)
+	}
+	before := t.get("/").body
+	t.sh("systemctl kill --kill-whom=main -s KILL caddy")
+	for range 20 {
+		time.Sleep(time.Second)
+		if got, err := page(t.siteNames[0]); err == nil && got == before {
+			if t.sh(caddyPID) == pid {
+				t.fail("Caddy is still the same process")
+			}
+			return
+		}
+	}
+	t.journal("-u caddy")
+	t.fail("Caddy doesn't come back when it dies")
+}
+
 // checkStatusTimer checks that the status page is there after a boot, without anyone starting its service.
 func (t *test) checkStatusTimer() {
 	if !t.succeeds("systemctl is-active -q status.timer") {
