@@ -92,6 +92,9 @@ func (t *test) checkBlog(version int) {
 	if t.succeeds("ss -Hlun | grep -q ':443 '") {
 		t.fail("Caddy offers HTTP/3, which the firewall doesn't let in")
 	}
+	if got := t.sh("cat /proc/sys/kernel/io_uring_disabled"); got != "2" {
+		t.fail("io_uring is on: %s", got)
+	}
 	t.checkStatusTimer()
 	t.statusHas(`^os +`+strconv.Itoa(version)+` `, `^failed +nothing$`, `^caddy +active since .* UTC$`, `^up since .* UTC$`)
 	if got := t.sh("stat -c %U:%a /var/lib/caddy"); got != "caddy:700" {
