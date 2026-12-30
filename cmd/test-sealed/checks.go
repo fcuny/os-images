@@ -200,14 +200,22 @@ func (t *test) checkMarker(after string) {
 }
 
 // checkUpdate updates the VM to version 2.
+// modules prints the loaded kernel modules.
+func (t *test) modules(when string) {
+	fmt.Println("MODULES "+when+":", t.sh(`echo $(cut -d" " -f1 /proc/modules | sort)`))
+}
+
 func (t *test) checkUpdate() {
 	// What the timer starts at 04:00: it downloads, stages and reboots by itself.
 	if !t.succeeds("systemctl is-active -q os-update.timer") {
 		t.fail("the OS update timer isn't active")
 	}
+	t.modules("before the update")
+	t.sh(`systemd-run -q --unit=modlog sh -c 'while sleep 0.3; do cut -d" " -f1 /proc/modules | sort > /var/lib/mods.new && mv /var/lib/mods.new /var/lib/mods; done'`)
 	t.sh("systemctl start --no-block os-update.service")
 	t.vm.wait()
 	log, _ := t.vm.run("journalctl -b -1 -u os-update --no-pager")
+	fmt.Println("MODULES during the update:", t.sh("echo $(cat /var/lib/mods)"))
 	t.write(filepath.Join(t.out, "upgrade.log"), log+"\n")
 	t.check(2)
 	t.checkMarker("an update")
