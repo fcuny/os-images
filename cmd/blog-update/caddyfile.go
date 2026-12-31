@@ -22,8 +22,9 @@ const (
 	caddyService  = "caddy.service"
 	// The page that has to keep answering when the configuration changes.
 	homePage = "https://fcuny.net/"
-	// Caddy's own API, through which it gets a new configuration.
-	caddyAPI = "http://localhost:2019/config/"
+	// Caddy's own API, through which it gets a new configuration. It's on a socket, so the name is only for localCaddy.
+	caddyAPI    = "http://caddy-api/config/"
+	caddySocket = "/run/caddy/admin.sock" // CADDY_ADMIN in caddy.service.d/40-sandbox.conf
 )
 
 // caddyfile updates Caddy's configuration, and makes Caddy load it. An image has the files of /etc/caddy, where Caddy's
@@ -207,8 +208,9 @@ func (u updater) answersAt(ctx context.Context, url string) bool {
 			DisableKeepAlives: true,
 			// This asks if Caddy answers for the name, not who signed its certificate.
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return new(net.Dialer).DialContext(ctx, network, u.caddyAddress(address))
+			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+				network, address := u.caddyAddress(address)
+				return new(net.Dialer).DialContext(ctx, network, address)
 			},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -233,8 +235,12 @@ func (u updater) answersAt(ctx context.Context, url string) bool {
 	return false
 }
 
-// localCaddy is where this machine's Caddy listens, whatever the name in the URL.
-func localCaddy(address string) string {
+// localCaddy is where this machine's Caddy listens: on a socket for its API, and otherwise on the port, whatever the
+// name in the URL.
+func localCaddy(address string) (network, local string) {
+	if address == "caddy-api:80" {
+		return "unix", caddySocket
+	}
 	_, port, _ := net.SplitHostPort(address)
-	return net.JoinHostPort("127.0.0.1", port)
+	return "tcp", net.JoinHostPort("127.0.0.1", port)
 }

@@ -44,15 +44,15 @@ func newCaddy(t *testing.T, builtIn string) *caddy {
 	site, api := httptest.NewTLSServer(answer("silent")), httptest.NewServer(answer("no API"))
 	t.Cleanup(site.Close)
 	t.Cleanup(api.Close)
-	c.caddyAddress = func(address string) string {
+	c.caddyAddress = func(address string) (string, string) {
 		switch address {
 		case "fcuny.net:443":
-			return site.Listener.Addr().String()
-		case "localhost:2019":
-			return api.Listener.Addr().String()
+			return "tcp", site.Listener.Addr().String()
+		case "caddy-api:80":
+			return "tcp", api.Listener.Addr().String()
 		}
 		t.Errorf("asks %s", address)
-		return ""
+		return "tcp", ""
 	}
 	run := c.command
 	c.command = func(ctx context.Context, stdout io.Writer, name string, args ...string) error {
@@ -293,7 +293,12 @@ func TestCheckCaddyfile(t *testing.T) {
 }
 
 func TestLocalCaddy(t *testing.T) {
-	if got := localCaddy("fcuny.net:443"); got != "127.0.0.1:443" {
-		t.Errorf("got %s", got)
+	for address, want := range map[string]string{
+		"fcuny.net:443": "tcp 127.0.0.1:443",
+		"caddy-api:80":  "unix /run/caddy/admin.sock",
+	} {
+		if network, local := localCaddy(address); network+" "+local != want {
+			t.Errorf("%s is at %s %s, want %s", address, network, local, want)
+		}
 	}
 }

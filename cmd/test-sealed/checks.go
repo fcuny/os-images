@@ -85,9 +85,13 @@ func (t *test) checkBlog(version int) {
 	if output, status := t.vm.run("getent -s dns hosts _gateway && resolvectl dns | grep 10.0.2.3"); status != 0 {
 		t.fail("no name resolution: %s", output)
 	}
-	listening := t.sh(`ss -Hltn | awk '{print $4}' | grep -vE '^(127\.|\[::1\])' | LC_ALL=C sort -u`)
+	// Programs here could reach what listens on the machine itself, so that counts too. Only the resolver may.
+	listening := t.sh(`ss -Hltn | awk '{print $4}' | grep -vE '^127\.0\.0\.5[34](%lo)?:53$' | LC_ALL=C sort -u`)
 	if listening != "*:443\n*:80" {
 		t.fail("listening on more than ports 80 and 443: %s", listening)
+	}
+	if got := t.sh("stat -c %U:%a /run/caddy /run/caddy/admin.sock"); got != "caddy:700\ncaddy:200" {
+		t.fail("others can reach Caddy's API: %s", got)
 	}
 	if t.succeeds("ss -Hlun | grep -q ':443 '") {
 		t.fail("Caddy offers HTTP/3, which the firewall doesn't let in")
