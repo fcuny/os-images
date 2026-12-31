@@ -68,8 +68,38 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
+// firmware writes the firmware's variables, as Linux shows them.
+func firmware(t *testing.T, dir string, variables map[string]string) {
+	t.Helper()
+	for name, value := range variables {
+		write(t, filepath.Join(dir, name+"-8be4df61-93ca-11d2-aa0d-00e098032b8c"), "\x06\x00\x00\x00"+value)
+	}
+}
+
+func TestSecureBoot(t *testing.T) {
+	const off, on = "\x00", "\x01"
+	for want, variables := range map[string]map[string]string{
+		"enabled (user)":     {"SecureBoot": on, "SetupMode": off},
+		"enabled (deployed)": {"SecureBoot": on, "SetupMode": off, "DeployedMode": on},
+		"disabled (setup)":   {"SecureBoot": off, "SetupMode": on},
+		"disabled (audit)":   {"SecureBoot": off, "SetupMode": on, "AuditMode": on},
+		"disabled":           {"SecureBoot": off, "SetupMode": off},
+		"unknown":            {"SecureBoot": on, "SetupMode": on},
+	} {
+		dir := t.TempDir()
+		firmware(t, dir, variables)
+		if got := (machine{efivars: dir}).secureBoot(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if got := (machine{efivars: t.TempDir()}).secureBoot(); got != "unknown" {
+		t.Errorf("got %q without variables", got)
+	}
+}
+
 func TestReport(t *testing.T) {
 	dir := t.TempDir()
+	firmware(t, dir+"/efivars", map[string]string{"SecureBoot": "\x01", "SetupMode": "\x00"})
 	write(t, dir+"/os-release", "ID=debian\nIMAGE_ID=blog\nIMAGE_VERSION=8\n")
 	write(t, dir+"/site/site_9.raw", "9")
 	write(t, dir+"/site/site_10.raw", "10")
@@ -88,7 +118,7 @@ func TestReport(t *testing.T) {
 	write(t, dir+"/caddyfile/rejected", "caddyfile_7.raw\n")
 
 	const when = "Mon 2026-12-28 19:13:41 UTC"
-	m := machine{osRelease: dir + "/os-release", blog: dir, command: systemctl(map[string]string{
+	m := machine{osRelease: dir + "/os-release", blog: dir, efivars: dir + "/efivars", command: systemctl(map[string]string{
 		"UserspaceTimestamp": when, "SystemState": "degraded",
 		"caddy.service.ActiveState": "active", "caddy.service.ActiveEnterTimestamp": when,
 		"blog-server.socket.ActiveState":            "active",
@@ -103,6 +133,7 @@ func TestReport(t *testing.T) {
 		"up since     Mon 2026-12-28 19:13:41 UTC",
 		"state        degraded",
 		"failed       a.service b.service",
+		"secure boot  enabled (user)",
 		"caddy        active since Mon 2026-12-28 19:13:41 UTC",
 		"server       active",
 		"",
