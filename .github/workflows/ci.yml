@@ -35,8 +35,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ matrix.module }}/go.mod
-          # The other module has no dependencies.
-          cache-dependency-path: cmd/blog-agent/go.sum
+          # A cache for each module: the first job to end saves it.
+          cache-dependency-path: ${{ matrix.module }}/go.mod
 
       - name: Build
         run: go build ./...
