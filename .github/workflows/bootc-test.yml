@@ -3,7 +3,7 @@
 # Secure Boot and a TPM (cmd/test-sealed). On arm64, build the bootc
 # image, which runs bootc's lints.
 #
-# The compiled bootc is cached. A pull request can read main's cache, but not
+# The compiled bootc and what Go compiled are cached. A pull request can read main's cache, but not
 # another pull request's, so this also runs on main. The workflows that publish
 # images don't use the cache: they compile bootc themselves.
 #
@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # No cache: another workflow could have written it.
+      # Not its cache: other workflows write it too. The test has its own, below.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -135,10 +135,23 @@ jobs:
         if: matrix.name == 'base'
         run: sudo "$RUNNER_TEMP/bin/image" build images/base localhost/base --build-arg BOOTC_FROM="$BOOTC_FROM"
 
+      # Tailscale takes most of the time to compile. Go compiles again what changed since, so the key only has the
+      # versions of Go and of the dependencies.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.name == 'blog'
+        with:
+          path: |
+            ${{ runner.temp }}/go-build
+            ${{ runner.temp }}/go-mod
+          key: bootc-test-go-${{ hashFiles('go.mod', 'cmd/blog-agent/go.mod', 'cmd/blog-agent/go.sum') }}
+
       - name: Test
         if: matrix.name == 'blog'
         # With this Go on root's PATH too: the test compiles the commands that it tests.
-        run: sudo env PATH="$PATH" BOOTC_FROM="$BOOTC_FROM" "$RUNNER_TEMP/bin/test-sealed" "$RUNNER_TEMP/out"
+        run: |
+          sudo env PATH="$PATH" BOOTC_FROM="$BOOTC_FROM" \
+              GOCACHE="$RUNNER_TEMP/go-build" GOMODCACHE="$RUNNER_TEMP/go-mod" \
+              "$RUNNER_TEMP/bin/test-sealed" "$RUNNER_TEMP/out"
 
       # GCE imports a file named disk.raw in a tar.gz that GNU tar wrote.
       - name: Pack the disk for GCE
