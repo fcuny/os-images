@@ -54,8 +54,8 @@ type updater struct {
 	runtime        string // where they're mounted to be checked
 	socket         string // the server's
 	osRelease      string
-	caddyAddress   func(address string) string // where to find Caddy for an address
-	pause          time.Duration               // between two questions to Caddy
+	caddyAddress   func(address string) (network, local string) // where to find Caddy for an address
+	pause          time.Duration                                // between two questions to Caddy
 }
 
 func (u updater) update(ctx context.Context, args []string) error {
