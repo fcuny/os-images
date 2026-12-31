@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 // Package secureboot tells which Secure Boot mode the machine's firmware is in.
-//
-// It only uses the standard library, and mode doesn't depend on how the variables are read, so that it can move to
-// go-uefi (https://github.com/Foxboron/go-uefi/issues/26).
 package secureboot
 
 import (
@@ -54,7 +51,8 @@ func (m Mode) Enabled() bool { return m == User || m == Deployed }
 const (
 	// Efivars is where Linux shows the firmware's variables.
 	Efivars = "/sys/firmware/efi/efivars"
-	// global is the vendor of the variables that the specification defines.
+	// global is EFI_GLOBAL_VARIABLE, the vendor GUID that the specification gives the variables it defines
+	// (section 3.3). Linux adds it to the name of their files.
 	global = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 )
 
