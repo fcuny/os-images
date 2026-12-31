@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -152,6 +154,85 @@ func TestServicesAreInTheImage(t *testing.T) {
 		if _, err := os.Stat(system + file); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestCaddy(t *testing.T) {
+	// A short path: a socket's can't be long.
+	dir, err := os.MkdirTemp("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	ask := func(allowed bool, method, url string) *httptest.ResponseRecorder {
+		answer := httptest.NewRecorder()
+		request := httptest.NewRequest(method, url, strings.NewReader("a body"))
+		request.Header.Set("X-Other", "something")
+		machine{caddy: socket}.questions(func(*http.Request) (string, error) {
+			if !allowed {
+				return "", errDenied
+			}
+			return "someone", nil
+		}).ServeHTTP(answer, request)
+		return answer
+	}
+	if got := ask(true, "GET", "/caddy/metrics"); got.Code != http.StatusBadGateway {
+		t.Errorf("without Caddy: %d %s", got.Code, got.Body)
+	}
+
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	caddy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.RequestURI+r.Header.Get("X-Other")+string(body))
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/config":
+			http.Redirect(w, r, "/config/", http.StatusMovedPermanently)
+		case "/stop":
+			http.Error(w, "refused", http.StatusForbidden)
+		default:
+			io.WriteString(w, "an answer")
+		}
+	}))
+	caddy.Listener.Close()
+	caddy.Listener = listener
+	caddy.Start()
+	defer caddy.Close()
+
+	for _, test := range []struct {
+		url, body string
+		code      int
+		asked     []string
+	}{
+		{"/caddy/config/apps/http?x=1", "an answer", http.StatusOK, []string{"GET /config/apps/http"}},
+		{"/caddy/config", "an answer", http.StatusOK, []string{"GET /config", "GET /config/"}},
+		{"/caddy/stop", "refused\n", http.StatusForbidden, []string{"GET /stop"}},
+	} {
+		asked = nil
+		got := ask(true, "GET", test.url)
+		if got.Code != test.code || got.Body.String() != test.body || !slices.Equal(asked, test.asked) {
+			t.Errorf("%s: %d %q, asked Caddy %q", test.url, got.Code, got.Body, asked)
+		}
+		if got := got.Header()["Content-Type"]; !slices.Equal(got, []string{"text/plain; charset=utf-8"}) {
+			t.Errorf("%s: a browser can take it for a page: %q", test.url, got)
+		}
+	}
+	asked = nil
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		if got := ask(true, method, "/caddy/config/"); got.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s: %d", method, got.Code)
+		}
+	}
+	if got := ask(false, "GET", "/caddy/config/"); got.Code != http.StatusForbidden {
+		t.Errorf("someone who isn't allowed: %d", got.Code)
+	}
+	if len(asked) > 0 {
+		t.Errorf("Caddy got %q", asked)
 	}
 }
 

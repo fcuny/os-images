@@ -93,6 +93,9 @@ func (t *test) checkBlog(version int) {
 	if got := t.sh("stat -c %U:%a /run/caddy /run/caddy/admin.sock"); got != "caddy:700\ncaddy:200" {
 		t.fail("others can reach Caddy's API: %s", got)
 	}
+	if got := t.sh("stat -c %U:%G:%a /run/caddy-read"); got != "caddy:blog-agent:750" {
+		t.fail("others can read Caddy's API: %s", got)
+	}
 	if t.succeeds("ss -Hlun | grep -q ':443 '") {
 		t.fail("Caddy offers HTTP/3, which the firewall doesn't let in")
 	}

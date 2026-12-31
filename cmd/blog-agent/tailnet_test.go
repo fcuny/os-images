@@ -213,10 +213,40 @@ func TestService(t *testing.T) {
 		"/logs/caddy?lines=3":      `\A.*\n.*\n.*\n\z`,
 		"/logs/blog-agent?lines=5": `asks GET`,
 		"/logs/lock-modules":       `lock-modules.service`,
+		"/caddy/config":            `"apps":.*fcuny\.net`,
+		"/caddy/config/apps/http":  `^\{.*"servers":`,
+		"/caddy/metrics":           `(?m)^caddy_http_requests_total\{`,
 	} {
 		code, body := answer(ctx, device, "", path)
 		if code != http.StatusOK || !regexp.MustCompile(want).MatchString(body) || strings.Contains(body, "\nerror: ") {
 			t.Errorf("%s: %d, no %s in:\n%s", path, code, want, body)
+		}
+	}
+	if code, body := answer(ctx, device, "", "/caddy/stop"); code != http.StatusForbidden {
+		t.Errorf("/caddy/stop: %d %s", code, body)
+	}
+
+	// Whoever takes over the agent has this socket, so Caddy itself has to refuse everything but the reads.
+	caddy := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", thisMachine().caddy)
+	}}}
+	for _, request := range []string{
+		"POST /load", "POST /stop", "GET /stop", "GET /debug/pprof/", "GET /config/../stop", "HEAD /config/",
+		"POST /config/", "PUT /config/", "PATCH /config/", "DELETE /config/", "POST /metrics",
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		r, err := http.NewRequestWithContext(ctx, method, "http://caddy"+path, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		response, err := caddy.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusForbidden {
+			t.Errorf("Caddy answers %s with %d", request, response.StatusCode)
 		}
 	}
 }

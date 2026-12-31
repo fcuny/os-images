@@ -11,6 +11,25 @@
 	# Empty on the machine. The boot test sets it to local_certs, so that
 	# Caddy signs its own certificate instead of asking Let's Encrypt for one.
 	{$CADDY_GLOBAL_OPTIONS}
+	# Count requests, for /metrics below.
+	metrics
+}
+
+# What the machine's owner can read of Caddy's API, through blog-agent. It's
+# only on this socket, which only blog-agent can open. The API itself also
+# takes changes, so nothing but these reads may get through.
+http:// {
+	bind unix//run/caddy-read/api.sock|0222
+	@read {
+		method GET
+		path /config /config/* /metrics /reverse_proxy/upstreams
+	}
+	handle @read {
+		reverse_proxy unix//run/caddy/admin.sock
+	}
+	handle {
+		respond "only reads of /config/, /metrics and /reverse_proxy/upstreams" 403
+	}
 }
 
 # A static site with its own image, at /NAME/. What its image doesn't have goes
