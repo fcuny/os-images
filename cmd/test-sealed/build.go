@@ -39,8 +39,9 @@ func (t *test) buildCommands() {
 	if err := t.cmd("go", "build", "-buildvcs=false", "-o", filepath.Join(t.work, "bin")+"/", "./cmd/image", "./cmd/site-image").Run(); err != nil {
 		t.fail("building the commands: %v", err)
 	}
-	// The VM downloads it, and runs it next to the agent (checkAgent).
-	if err := t.cmd("go", "test", "-C", filepath.Join(t.root, "cmd/blog-agent"), "-c", "-o", filepath.Join(t.work, "bucket", agentTest), ".").Run(); err != nil {
+	// The VM downloads it, and runs it next to the agent (checkAgent). -trimpath is what the image command uses
+	// too, so Tailscale is only compiled once.
+	if err := t.cmd("go", "test", "-C", filepath.Join(t.root, "cmd/blog-agent"), "-c", "-trimpath", "-o", filepath.Join(t.work, "bucket", agentTest), ".").Run(); err != nil {
 		t.fail("building the agent's test: %v", err)
 	}
 	// Stand-ins for the website's server, in images with the directories that systemd mounts over. The broken
