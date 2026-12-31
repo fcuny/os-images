@@ -20,6 +20,7 @@
 //   - Caddy takes a new configuration without a restart, goes back from one that doesn't work, and uses the OS
 //     image's own if that one is more recent, or if it can't start with the other
 //   - Caddy runs confined, and comes back when it dies
+//   - the kernel has io_uring off, and takes no more modules once the machine is up. The updates still work
 //
 // OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 //

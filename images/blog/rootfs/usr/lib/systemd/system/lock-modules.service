@@ -1,0 +1,26 @@
+# Once the machine is up, the kernel takes no more modules until the next boot.
+# The image has about a thousand of them, most for hardware and protocols that
+# this machine doesn't use, and the kernel loads some by itself when a program
+# asks for a feature: many exploits start that way.
+#
+# What is needed later has to be loaded here, or it never will be. The boot test
+# goes through all of it. If one is missing from the kernel, this service fails
+# and nothing is locked: the machine keeps working, and /status says so.
+[Unit]
+Description=Refuse any more kernel modules
+Documentation=https://github.com/fcuny/os-images/tree/main/images/blog
+# By then, the drivers of the disk and the network are there.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The signed images of the sites, and the overlay of configuration extensions.
+ExecStart=/usr/sbin/modprobe -a loop dm_verity erofs overlay
+# The boot partition, which an update of the OS writes to.
+ExecStart=/usr/sbin/modprobe -a vfat nls_cp437 nls_ascii
+ExecStart=/usr/sbin/sysctl -q kernel.modules_disabled=1
+
+[Install]
+WantedBy=multi-user.target

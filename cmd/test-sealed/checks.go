@@ -92,6 +92,15 @@ func (t *test) checkBlog(version int) {
 	if t.succeeds("ss -Hlun | grep -q ':443 '") {
 		t.fail("Caddy offers HTTP/3, which the firewall doesn't let in")
 	}
+	if got := t.sh("cat /proc/sys/kernel/io_uring_disabled"); got != "2" {
+		t.fail("io_uring is on: %s", got)
+	}
+	// The service that locks them waits for the network. The kernel has a module for TLS, which nothing here uses.
+	if !t.succeeds(`for _ in $(seq 60); do read -r locked < /proc/sys/kernel/modules_disabled
+		[ "$locked" = 1 ] && break; sleep 0.5; done; [ "$locked" = 1 ] && ! modprobe tls 2>/dev/null && [ ! -e /sys/module/tls ]`) {
+		t.journal("-u lock-modules")
+		t.fail("the kernel still takes modules")
+	}
 	t.checkStatusTimer()
 	t.statusHas(`^os +`+strconv.Itoa(version)+` `, `^failed +nothing$`, `^caddy +active since .* UTC$`, `^up since .* UTC$`)
 	if got := t.sh("stat -c %U:%a /var/lib/caddy"); got != "caddy:700" {
