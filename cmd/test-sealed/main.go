@@ -21,6 +21,7 @@
 //     image's own if that one is more recent, or if it can't start with the other
 //   - Caddy runs confined, and comes back when it dies
 //   - the kernel has io_uring off, and takes no more modules once the machine is up. The updates still work
+//   - the agent (cmd/blog-agent) runs confined, joins a stand-in for Tailscale, and answers its questions
 //
 // OUT gets the installed disk (disk.raw), from before its first boot, and the logs.
 //
@@ -176,6 +177,8 @@ func (t *test) run() {
 	t.checkMarker("a reboot")
 	t.answers("/cheeseboard/", "<p>cheeseboard-6</p>")
 	t.answers("/config", "configuration 11")
+	t.step("Asking the agent") // Now that there is a previous boot to ask about.
+	t.checkAgent()
 
 	t.step("Updating to version 2")
 	t.checkUpdate()

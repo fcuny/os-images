@@ -17,6 +17,7 @@ on:
       - images/base/**
       - images/blog/**
       - sealing/**
+      - cmd/blog-agent/**
       - cmd/blog-status/**
       - cmd/blog-update/**
       - cmd/image/**
@@ -35,6 +36,7 @@ on:
       - images/base/**
       - images/blog/**
       - sealing/**
+      - cmd/blog-agent/**
       - cmd/blog-status/**
       - cmd/blog-update/**
       - cmd/image/**

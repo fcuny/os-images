@@ -12,6 +12,7 @@ The commands that created what the blog runs on, in the order they ran in Decemb
 | Network | VPC `blog`, dual-stack subnet `blog-dual`, firewall rules `blog-allow-http` (IPv6) and `blog-allow-http-ipv4` |
 | VM addresses | reserved IPv4 `blog-ipv4` and IPv6 `/96` `blog-ipv6` |
 | CI access | workload identity pool `github`, providers `fcuny-net`, `cheeseboard`, `cpuids` and `os-images` |
+| Tailscale | device `blog`, tag `tag:blog` |
 | Signing keys | site key (fcuny.net, `site-signing`); Secure Boot and PCR keys (os-images, `blog-secureboot`) |
 
 Run everything from a shell with these set:
@@ -258,6 +259,35 @@ Commit the public halves to `images/blog`. Never make a new certificate for an e
 1. Publish the blog: `gh workflow run bootc-sealed-image.yml -f version=M`, and approve the build in `blog-secureboot`. It pushes to ghcr.io and Artifact Registry, and keeps the installed disk as the `blog-M-amd64` artifact for 7 days.
 2. Push to fcuny.net's `main`: its deploy workflow uploads the first website image.
 3. Make the VM, as in [Run it on GCE](README.md#run-it-on-gce): `go tool gce image M`, then `go tool gce vm M`.
+
+## 7. The agent's tailnet
+
+The agent answers questions about the machine over Tailscale ([README.md](README.md#looking-into-the-machine)). In the [policy of the tailnet](https://login.tailscale.com/admin/acls/file), **before** the machine joins:
+
+```jsonc
+{
+	"tagOwners": {"tag:blog": ["autogroup:admin"]},
+	"grants": [
+		// People's own devices reach everything. A new tailnet has "*" as the source here, which
+		// includes the blog's machine: it could connect to all your devices.
+		{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+		// Who can ask the agent. Without this, it answers nobody.
+		{"src": ["autogroup:admin"], "dst": ["tag:blog"], "ip": ["tcp:80"],
+		 "app": {"fcuny.net/cap/blog-agent": [{}]}},
+	],
+}
+```
+
+This is only a part of a policy: keep the rest of yours. With `autogroup:member`, other devices that have a tag lose the access that `*` gave them, so give those their own grant. An older policy can have `acls` instead of the first grant. The same `*` is there.
+
+Then let the machine join. This prints the link, which the agent logs once:
+
+```sh
+gcloud compute instances get-serial-port-output blog --project $PROJECT --zone us-west1-a 2>/dev/null |
+    grep -aoE 'https://login\.tailscale\.com/a/[A-Za-z0-9]+' | tail -1
+```
+
+Open it, log in, and check that the device `blog` has `tag:blog` on the [Machines page](https://login.tailscale.com/admin/machines). Its login doesn't expire, because it has a tag. The agent keeps its identity in `/var`, so a recreated machine has to join again: remove the old device first, or the new one is called `blog-1`, and the agent only answers to `blog`, its full name and its addresses.
 
 ## Checking it
 

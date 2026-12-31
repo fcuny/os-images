@@ -44,8 +44,8 @@ RUN --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp \
     rm -rf /var/lib/apt /var/cache/* /var/log/* /var/lib/caddy /usr/share/caddy
 
 COPY rootfs/ /
-# cmd/blog-update and cmd/blog-status, which `image build` compiles.
-COPY --from=commands blog-update blog-status /usr/libexec/blog/
+# The commands from cmd, which `image build` compiles.
+COPY --from=commands blog-agent blog-update blog-status /usr/libexec/blog/
 # The certificate of the key that signs the website's images. fcuny.net's CI
 # holds the key. The test replaces it with a throwaway one. systemd trusts every certificate in
 # verity.d for any image, so this key could also sign an extension for /usr.

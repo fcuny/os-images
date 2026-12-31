@@ -92,30 +92,43 @@ func TestCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, test := range []struct{ args, commands, fail string }{
-		{"build images/blog tag --build-arg BASE=base", "./cmd/blog-status ./cmd/blog-update", ""},
-		{"build /copy/images/blog/ tag", "./cmd/blog-status ./cmd/blog-update", "build"},
-		{"seal unsealed images/blog tag sb.key pcr.key", "./cmd/repart-var", ""},
-		{"seal unsealed images/blog tag sb.key pcr.key", "./cmd/repart-var", "CGO_ENABLED=0"},
+	// Of each module, its directory and its commands. The agent has its own.
+	blog := []string{root + " ./cmd/blog-status ./cmd/blog-update", root + "/cmd/blog-agent ."}
+	sealing := []string{root + " ./cmd/repart-var"}
+	for _, test := range []struct {
+		args    string
+		modules []string
+		fail    string
+	}{
+		{"build images/blog tag --build-arg BASE=base", blog, ""},
+		{"build /copy/images/blog/ tag", blog, "build"},
+		{"seal unsealed images/blog tag sb.key pcr.key", sealing, ""},
+		{"seal unsealed images/blog tag sb.key pcr.key", sealing, "CGO_ENABLED=0"},
 	} {
 		t.Setenv("TMPDIR", t.TempDir())
 		podman := recorder{fail: test.fail}
 		if err := image(t.Context(), podman.run, io.Discard, strings.Fields(test.args)); (err != nil) != (test.fail != "") {
 			t.Errorf("%s: got error %v", test.args, err)
 		}
-		compile := strings.Join(podman.calls[0], " ")
-		_, rest, _ := strings.Cut(compile, " -o ")
-		bin, names, _ := strings.Cut(rest, " ")
-		if !strings.HasPrefix(compile, "env CGO_ENABLED=0 GOOS=linux ") || !strings.Contains(compile, " go build -C "+root+" ") ||
-			names != test.commands {
-			t.Errorf("%s: compiles with %q", test.args, compile)
+		var bin string
+		for i, want := range test.modules {
+			compile := strings.Join(podman.calls[i], " ")
+			_, rest, _ := strings.Cut(compile, " go build -C ")
+			dir, rest, _ := strings.Cut(rest, " ")
+			_, rest, _ = strings.Cut(rest, " -o ")
+			var packages string
+			bin, packages, _ = strings.Cut(rest, " ")
+			if !strings.HasPrefix(compile, "env CGO_ENABLED=0 GOOS=linux ") || dir+" "+packages != want {
+				t.Errorf("%s: compiles with %q, not %q", test.args, compile, want)
+			}
 		}
 		switch {
 		case test.fail == "CGO_ENABLED=0":
 			if len(podman.calls) != 1 {
 				t.Errorf("%s: built the image without its commands: %q", test.args, podman.calls)
 			}
-		case len(podman.calls) != 2 || !strings.Contains(strings.Join(podman.calls[1], " "), " --build-context commands="+bin+" "):
+		case len(podman.calls) != len(test.modules)+1 ||
+			!strings.Contains(strings.Join(podman.calls[len(test.modules)], " "), " --build-context commands="+bin+" "):
 			t.Errorf("%s: got %q", test.args, podman.calls)
 		}
 		if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) != 0 {
