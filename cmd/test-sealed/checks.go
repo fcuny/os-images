@@ -116,7 +116,8 @@ func (t *test) checkBlog(version int) {
 		t.fail("the kernel still takes modules")
 	}
 	t.checkStatusTimer()
-	t.statusHas(`^os +`+strconv.Itoa(version)+` `, `^failed +nothing$`, `^caddy +active since .* UTC$`, `^up since .* UTC$`)
+	t.statusHas(`^os +`+strconv.Itoa(version)+` `, `^failed +nothing$`, `^secure boot +enabled \(user\)$`,
+		`^caddy +active since .* UTC$`, `^up since .* UTC$`)
 	if got := t.sh("stat -c %U:%a /var/lib/caddy"); got != "caddy:700" {
 		t.fail("Caddy's directory isn't its own: %s", got)
 	}

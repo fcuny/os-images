@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fcuny.net/os-images/internal/run"
+	"fcuny.net/os-images/internal/secureboot"
 	"fcuny.net/os-images/internal/siteimage"
 )
 
@@ -21,6 +22,7 @@ type machine struct {
 	command   run.Func
 	osRelease string
 	blog      string // where the images are
+	efivars   string // the firmware's variables
 }
 
 // report is the page. It starts with the time, because Caddy keeps serving the last page if a new one can't be written.
@@ -31,6 +33,7 @@ func (m machine) report(ctx context.Context, now time.Time) string {
 	fmt.Fprintf(&out, "up since     %s\n", property("UserspaceTimestamp"))
 	fmt.Fprintf(&out, "state        %s\n", property("SystemState"))
 	fmt.Fprintf(&out, "failed       %s\n", m.failed(ctx))
+	fmt.Fprintf(&out, "secure boot  %s\n", m.secureBoot())
 	fmt.Fprintf(&out, "caddy        %s since %s\n", property("ActiveState", "caddy.service"),
 		property("ActiveEnterTimestamp", "caddy.service"))
 	fmt.Fprintf(&out, "server       %s\n\n", property("ActiveState", "blog-server.socket"))
@@ -112,6 +115,20 @@ func (m machine) failed(ctx context.Context) string {
 		}
 	}
 	return cmp.Or(strings.Join(names, " "), "nothing")
+}
+
+// secureBoot is Secure Boot's state and mode, in the words of bootctl.
+func (m machine) secureBoot() string {
+	mode, err := secureboot.Read(m.efivars)
+	switch {
+	case err != nil || mode == secureboot.Unknown:
+		return "unknown"
+	case mode == secureboot.Disabled:
+		return "disabled"
+	case mode.Enabled():
+		return "enabled (" + mode.String() + ")"
+	}
+	return "disabled (" + mode.String() + ")"
 }
 
 func (m machine) osVersion() string {
