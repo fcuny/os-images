@@ -167,15 +167,17 @@ func (t *test) checkAgent() {
 	if output, status := t.vm.run("systemctl is-active blog-agent && systemd-analyze security --no-pager --threshold=20 blog-agent.service"); status != 0 {
 		t.fail("the agent isn't running, or not confined enough:\n%s", output)
 	}
+	// Nothing in /var can run, so the test goes in memory.
+	t.sh("mkdir /run/agent-test; mount -t tmpfs -o exec tmpfs /run/agent-test")
 	t.sh("exec 4<>/dev/tcp/10.0.2.2/" + bucketPort + "; printf 'GET /" + agentTest + ` HTTP/1.0\r\n\r\n' >&4
-		sed '1,/^\r$/d' <&4 > /var/tmp/agent-test; chmod +x /var/tmp/agent-test`)
-	output, status := t.vm.run("cd /var/tmp; BLOG_AGENT_TEST_SERVICE=" + agentTailnet + " HOME=/var/tmp ./agent-test -test.run '^TestService$' -test.v 2>&1")
+		sed '1,/^\r$/d' <&4 > /run/agent-test/test; chmod +x /run/agent-test/test`)
+	output, status := t.vm.run("cd /run/agent-test; BLOG_AGENT_TEST_SERVICE=" + agentTailnet + " HOME=/run/agent-test ./test -test.run '^TestService$' -test.v 2>&1")
 	t.write(filepath.Join(t.out, "agent.log"), output+"\n")
 	if status != 0 || !strings.Contains(output, "--- PASS: TestService") {
 		t.journal("-u blog-agent")
 		t.fail("the agent doesn't answer as it should:\n%s", output)
 	}
-	t.sh("rm /var/tmp/agent-test")
+	t.sh("umount /run/agent-test")
 	// It has joined, which is when Tailscale would listen on the machine.
 	pid := t.sh("systemctl show -P MainPID blog-agent")
 	if listening := t.sh("ss -Hltnp | grep 'pid=" + pid + ",' || true"); listening != "" {

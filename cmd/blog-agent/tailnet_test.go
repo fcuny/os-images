@@ -209,7 +209,8 @@ func TestService(t *testing.T) {
 		"/counters":                `(?s)MemAvailable: .*== /proc/pressure/memory\nsome .*TcpExt: .*/var +\d+ MiB free.*Id=caddy.service.*MemoryCurrent=\d+`,
 		"/kernel":                  `kernel: `,
 		"/kernel?boot=previous":    `kernel: `,
-		"/logs/caddy?lines=3":      `caddy\[\d+\]: .*\n.*\n.*\n$`,
+		"/logs/caddy":              `caddy\[\d+\]: `,
+		"/logs/caddy?lines=3":      `\A.*\n.*\n.*\n\z`,
 		"/logs/blog-agent?lines=5": `asks GET`,
 		"/logs/lock-modules":       `lock-modules.service`,
 	} {
