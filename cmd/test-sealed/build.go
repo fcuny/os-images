@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,8 @@ func (t *test) buildCommands() {
 	// Without cgo, they also run in the container that packs the sites. The image command also compiles the
 	// ones that run in the images.
 	t.must(os.Setenv("CGO_ENABLED", "0"))
-	t.must(os.Setenv("GOCACHE", filepath.Join(t.work, "go-cache")))
+	// Root's own cache isn't the test's to fill. The workflow keeps one between runs.
+	t.must(os.Setenv("GOCACHE", cmp.Or(os.Getenv("GOCACHE"), filepath.Join(t.work, "go-cache"))))
 	if err := t.cmd("go", "build", "-buildvcs=false", "-o", filepath.Join(t.work, "bin")+"/", "./cmd/image", "./cmd/site-image").Run(); err != nil {
 		t.fail("building the commands: %v", err)
 	}
