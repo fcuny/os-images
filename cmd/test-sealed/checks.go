@@ -156,6 +156,38 @@ func (t *test) checkSandbox() {
 	t.fail("Caddy doesn't come back when it dies")
 }
 
+const (
+	agentTest    = "blog-agent.test" // in the bucket
+	agentTailnet = "127.0.0.1:8099"  // the stand-in for Tailscale, in the VM
+)
+
+// checkAgent asks the agent its questions, from another device on a stand-in for Tailscale. Both are in the
+// agent's own test, which runs in the VM.
+func (t *test) checkAgent() {
+	if output, status := t.vm.run("systemctl is-active blog-agent && systemd-analyze security --no-pager --threshold=20 blog-agent.service"); status != 0 {
+		t.fail("the agent isn't running, or not confined enough:\n%s", output)
+	}
+	t.sh("exec 4<>/dev/tcp/10.0.2.2/" + bucketPort + "; printf 'GET /" + agentTest + ` HTTP/1.0\r\n\r\n' >&4
+		sed '1,/^\r$/d' <&4 > /var/tmp/agent-test; chmod +x /var/tmp/agent-test`)
+	output, status := t.vm.run("cd /var/tmp; BLOG_AGENT_TEST_SERVICE=" + agentTailnet + " HOME=/var/tmp ./agent-test -test.run '^TestService$' -test.v 2>&1")
+	t.write(filepath.Join(t.out, "agent.log"), output+"\n")
+	if status != 0 || !strings.Contains(output, "--- PASS: TestService") {
+		t.journal("-u blog-agent")
+		t.fail("the agent doesn't answer as it should:\n%s", output)
+	}
+	t.sh("rm /var/tmp/agent-test")
+	// It has joined, which is when Tailscale would listen on the machine.
+	pid := t.sh("systemctl show -P MainPID blog-agent")
+	if listening := t.sh("ss -Hltnp | grep 'pid=" + pid + ",' || true"); listening != "" {
+		t.fail("the agent listens on the machine: %s", listening)
+	}
+	want := "CapEff:0000000000000000 NoNewPrivs:1 Seccomp:2"
+	if got := t.sh(`echo $(grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/` + pid + `/status | tr -d '\t')`); got != want {
+		t.fail("the agent has other privileges: %s, not %s", got, want)
+	}
+	fmt.Println("The agent's memory:", t.sh("systemctl show -P MemoryPeak blog-agent"))
+}
+
 // checkStatusTimer checks that the status page is there after a boot, without anyone starting its service.
 func (t *test) checkStatusTimer() {
 	if !t.succeeds("systemctl is-active -q status.timer") {

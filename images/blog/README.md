@@ -1,13 +1,13 @@
 # The blog's web server
 
-A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's the [Debian bootc image](../base/README.md) with four changes:
+A [sealed](../../sealing/README.md) image that serves a website with Caddy. It's the [Debian bootc image](../base/README.md) with these changes:
 
 - **No sshd.** Nobody logs in to the machine: a change is a new image.
 - **A read-only `/etc`** (`setup-root-conf.toml`). It's the image's own directory, checked like the rest of the image. Signed configuration extensions can be merged over it, which a transient `/etc` doesn't allow.
 - **Caddy**, serving `fcuny.net` and `vm.fcuny.net` over HTTPS, with certificates from Let's Encrypt and a placeholder page. Port 80 redirects to HTTPS. Its user has a fixed number (`sysusers.d/blog.conf`), so its files in `/var` stay its own after an update. The package is [Caddy's own](https://github.com/caddyserver/caddy/releases), because Debian's lags behind on security fixes. It runs confined (`caddy.service.d/40-sandbox.conf`): it can only write its certificates, has no privilege but to listen on ports 80 and 443, and systemd starts it again when it dies.
-
 - **Less of the kernel within reach.** `io_uring` is off (`sysctl.d/50-blog.conf`), and once the machine is up, the kernel takes no more modules until the next boot (`lock-modules.service`). A new feature that needs a module has to add it to that service, or it only works in the first seconds after a boot.
 - **The website comes as a signed image**, separate from the OS. See below.
+- **An agent** answers questions about the machine over Tailscale, for its owner. See [Looking into the machine](#looking-into-the-machine).
 
 ## The website
 
@@ -81,6 +81,29 @@ It has the OS version, what failed, and for Caddy's configuration, the site, the
 - **A request starts nothing:** `status.timer` runs `status.service` every minute, which writes the page to a file ([`cmd/blog-status`](../../cmd/blog-status/main.go)). Caddy serves that file. The service runs as its own user, which can read what systemd knows but can't change anything, and has no network.
 - **Look at the time on its first line.** If the service stops working, Caddy keeps serving the last page. If Caddy doesn't work, there is no page.
 
+## Looking into the machine
+
+The status page is for everyone, so it has no logs. `blog-agent.service` ([`cmd/blog-agent`](../../cmd/blog-agent/main.go)) has them, over Tailscale:
+
+```sh
+curl http://blog/                                    # the questions
+curl http://blog/failed                              # what failed, with its last lines, and the status page
+curl http://blog/counters                            # memory, disks, network, and what each service uses
+curl 'http://blog/kernel?boot=previous'              # the kernel's messages, here from before the last reboot
+curl 'http://blog/logs/caddy?lines=1000'             # what a service logged
+```
+
+- **It can only read.** A caller chooses a service from a list, a number of lines, and this boot or the one before. Nothing else that they write reaches a program.
+- **The tailnet's policy says who can ask.** The agent answers the devices that the policy gives the capability `fcuny.net/cap/blog-agent`, and nobody else. No name is in this image. [SETUP.md](SETUP.md#7-the-agents-tailnet) has the policy.
+- **Only the agent is on the tailnet**, not the machine: `tsnet` runs Tailscale inside the program, without a network interface. The machine listens on no other TCP port for it (`SocketBindDeny=`).
+- **It joins as `tag:blog`**, which the policy must keep from connecting to other devices. Otherwise, whoever takes over the agent can reach them.
+- **It's confined** like Caddy, and has no privileges. It can read all the logs, which can have addresses of visitors.
+- **It doesn't need Caddy**, and Caddy doesn't need it. It does need the network. When that is down, look at the serial console.
+- **Each question is in its own log**, with who asked.
+- It sends no logs to Tailscale, which `tsnet` does by default.
+
+A new machine isn't on the tailnet yet. The agent prints a link on the serial console, and joins when you open it.
+
 ## OS updates
 
 `os-update.timer` starts `os-update.service` every day at 04:00 UTC. It runs `bootc upgrade --apply`, which downloads the newest image of the OS and reboots into it, only if there is one. The site is down for as long as the reboot takes. bootc's own `bootc-fetch-apply-updates.timer` never runs on the composefs backend ([bootc#2578](https://github.com/bootc-dev/bootc/issues/2578)).
@@ -129,4 +152,4 @@ echo "$(sed -n 's/^ARG CADDY_SHA256=//p' images/blog/Containerfile)  $deb" | sha
 
 ## Tests
 
-The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that the status page is there after a boot and has the right versions, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`cmd/test-sealed/server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy. For Caddy's configuration, it checks that a good one is loaded without a restart, that a request whose connection is closed at that moment gets its answer when it asks again, that Caddy goes back from one that it can't use and from one that forgets the site, that it still starts with a bad one, and that the OS image's own wins when it's more recent. It also checks that Caddy is confined, by systemd's own score, and that it comes back when it's killed.
+The **bootc test** workflow builds the image, seals it with throwaway keys and boots it in qemu, as described with [the bootc image](../base/README.md#tests). It also checks that Caddy is the pinned version, that the page is served over HTTPS and port 80 redirects to it, that nothing but ports 80 and 443 are open, that the status page is there after a boot and has the right versions, that names resolve, and that `/etc` can't be written but takes a configuration extension. In the test, Caddy signs its own certificate (`local_certs`, set through a credential): asking Let's Encrypt would check the real machine, and fail. For the website, it publishes test sites to a local stand-in for the bucket, and checks that the machine serves a signed one, refuses an unsigned one and one signed with another key, and keeps answering during a swap. It also runs a small stand-in for the website's server (`cmd/test-sealed/server`), checks that it's confined, that a refused or broken image doesn't replace it, that no request fails while a good one does, and that Caddy serves the static site when it's down. For the static sites with their own images, it checks that a bad one is refused: signed with an unknown key, made for another site, with a link, or with an old version. It also checks that a good one replaces the site without a failed request or a restart of Caddy. For Caddy's configuration, it checks that a good one is loaded without a restart, that a request whose connection is closed at that moment gets its answer when it asks again, that Caddy goes back from one that it can't use and from one that forgets the site, that it still starts with a bad one, and that the OS image's own wins when it's more recent. It also checks that Caddy is confined, by systemd's own score, and that it comes back when it's killed. For the agent, it runs a stand-in for Tailscale in the machine, joins it with the link in the journal, and checks each question from another device. It also checks that the agent is confined, and opens no port on the machine. The agent's own tests check that it refuses a device without the capability.

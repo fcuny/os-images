@@ -76,6 +76,8 @@ func (t *test) newVM(disk string) *vm {
 		"systemd.unit-dropin.caddy.service": "[Service]\nEnvironment=CADDY_GLOBAL_OPTIONS=local_certs\n" +
 			// The test's requests come from the host, which has a private address here.
 			"IPAddressAllow=10.0.2.2\n",
+		// The agent never talks to Tailscale either. Nothing answers there before checkAgent.
+		"systemd.unit-dropin.blog-agent.service": "[Service]\nEnvironment=BLOG_AGENT_CONTROL=http://" + agentTailnet + "\n",
 	} {
 		m.credentials = append(m.credentials, "-smbios", "type=11,value=io.systemd.credential.binary:"+name+"="+b64(content))
 	}
