@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -36,10 +37,11 @@ type machine struct {
 	// output is what a program prints.
 	output func(ctx context.Context, name string, args ...string) ([]byte, error)
 	root   string // "/", but for the tests
+	caddy  string // the socket with what can be read of Caddy's API
 }
 
 func thisMachine() machine {
-	return machine{root: "/", output: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return machine{root: "/", caddy: "/run/caddy-read/api.sock", output: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).Output()
 	}}
 }
@@ -63,6 +65,7 @@ func (m machine) questions(authorize func(*http.Request) (string, error)) http.H
 		}
 		m.journal(w, r, "--unit="+unit+".service")
 	})
+	mux.HandleFunc("GET /caddy/{path...}", m.askCaddy)
 	busy := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Visitors choose a part of what's in the logs, so no browser may take an answer for a page.
@@ -94,6 +97,7 @@ func index(w http.ResponseWriter, _ *http.Request) {
 /counters    memory, disks, network, and what each service uses
 /kernel      the kernel's messages
 /logs/NAME   what a service logged
+/caddy/PATH  Caddy's own answers: config/ and what's under it, metrics, reverse_proxy/upstreams
 
 For /kernel and /logs: ?lines=N, %d by default and at most %d, and ?boot=previous.
 
@@ -149,6 +153,33 @@ func (m machine) run(ctx context.Context, name string, args ...string) ([]byte, 
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return out, nil
+}
+
+// askCaddy passes a question on to Caddy. The Caddyfile says which ones it answers. Of the request, only the path goes
+// there, and of the response, only the status and the text come back.
+func (m machine) askCaddy(w http.ResponseWriter, r *http.Request) {
+	client := http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", m.caddy)
+		},
+	}}
+	path := strings.TrimPrefix(r.URL.EscapedPath(), "/caddy")
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://caddy"+path, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		http.Error(w, "Caddy doesn't answer: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	w.WriteHeader(response.StatusCode)
+	if _, err := io.Copy(w, response.Body); err != nil {
+		log.Printf("Caddy's answer to %q is cut short: %v", path, err)
+	}
 }
 
 // failed answers with the units that failed, and the page that cmd/blog-status wrote. Caddy also serves that one,
