@@ -7,7 +7,7 @@ Image-based Linux systems: a read-only operating system checked by verity, atomi
 | [`images/base`](images/base/README.md) | Debian testing as a [bootc](https://github.com/bootc-dev/bootc) image, which the blog builds on | arm64, amd64 |
 | [`images/blog`](images/blog/README.md) | A sealed web server with Caddy, a read-only `/etc` and no sshd | amd64 |
 | [`sealing`](sealing/README.md) | What turns a bootc image into a sealed one: Secure Boot with its own keys, a signed UKI, and a `/var` only the machine's TPM can open | |
-| `cmd` | The commands that build the images (`image`, `site-image`), run the blog on Google Cloud (`gce`), run in the images (`blog-update`, `blog-status`, `repart-var`), and test them (`test-sealed`), in Go. Each one's `main.go` says what it does | Linux; `gce` also macOS |
+| `cmd` | The commands that build the images (`image`, `site-image`), list their known vulnerabilities (`image-vuln`), run the blog on Google Cloud (`gce`), run in the images (`blog-update`, `blog-status`, `repart-var`), and test them (`test-sealed`), in Go. Each one's `main.go` says what it does | Linux; `gce` and `image-vuln` also macOS |
 
 The blog [runs on Google Cloud](images/blog/README.md#run-it-on-gce).
 
@@ -47,10 +47,21 @@ gh attestation verify oci://ghcr.io/fcuny/os-images/debian-bootc:vN-arm64 --repo
 
 - **Use the name of one architecture,** such as `:vN-arm64`. `:vN` and `:latest` name both, and have no SBOM of their own.
 - **The signature is on the SBOM,** and says which image it describes. The hosts don't check it.
-- **For known vulnerabilities,** use `grype sbom:sbom.spdx.json --distro debian:14`. Without `--distro`, it reports the ones of every Debian release.
 - **An image from before this has none.**
 
 To write one yourself, use `go tool image sbom IMAGE`, on Linux.
+
+### Known vulnerabilities
+
+`image-vuln` checks the signature of an image's SBOM, scans it with [grype](https://github.com/anchore/grype), and says which program or Debian package has each vulnerability. It needs `gh`, logged in, and `grype`:
+
+```sh
+go tool image-vuln blog:v13
+```
+
+- **It lists the ones that have a fix.** `-all` adds the others.
+- **It reads the amd64 image.** `-arch arm64` is for the other one of `debian-bootc`.
+- **Some Go findings may not apply.** The SBOM has the version of each Go module, but not which of its functions are in the program. grype warns about it.
 
 ## License
 
