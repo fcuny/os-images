@@ -96,6 +96,13 @@ func (t *test) checkBlog(version int) {
 	if t.succeeds("ss -Hlun | grep -q ':443 '") {
 		t.fail("Caddy offers HTTP/3, which the firewall doesn't let in")
 	}
+	if got := t.sh("find / -xdev -type f -perm /6000"); got != "" {
+		t.fail("setuid or setgid programs:\n%s", got)
+	}
+	// Every process inherits it from systemd. D-Bus's own service doesn't ask for it.
+	if got := t.sh(`for pid in 1 $(systemctl show -P MainPID dbus); do grep NoNewPrivs "/proc/$pid/status"; done | tr -d '\t'`); got != "NoNewPrivs:1\nNoNewPrivs:1" {
+		t.fail("programs can gain privileges: %s", got)
+	}
 	if got := t.sh("cat /proc/sys/kernel/io_uring_disabled"); got != "2" {
 		t.fail("io_uring is on: %s", got)
 	}
