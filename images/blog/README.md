@@ -85,7 +85,10 @@ It has the OS version, what failed, the [Secure Boot mode](#the-secure-boot-mode
 
 ### The Secure Boot mode
 
-The page says `enabled (user)` or `enabled (deployed)` when the firmware checks signatures. `disabled (setup)` means that it has no platform key, so it boots anything. The status service reads the mode from the firmware's variables ([`internal/secureboot`](../../internal/secureboot/secureboot.go)), and says `unknown` if it can't.
+The page says `enabled (user)` or `enabled (deployed)` on a machine that is set up right. The two parts come from the firmware's variables ([`internal/secureboot`](../../internal/secureboot/secureboot.go)), and the page says `unknown` if the status service can't read them:
+
+- **`enabled` or `disabled`** is whether the firmware checks signatures during this boot.
+- **The mode** is `user` or `deployed` with a platform key, and `setup` or `audit` without one. It changes as soon as the keys do, but the first part only at the next boot. So `enabled (setup)` means that somebody removed the platform key, and the next boot checks nothing.
 
 This finds a machine that was set up wrong, not one that somebody took over: the OS reports on itself.
 

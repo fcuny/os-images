@@ -117,18 +117,13 @@ func (m machine) failed(ctx context.Context) string {
 	return cmp.Or(strings.Join(names, " "), "nothing")
 }
 
-// secureBoot is Secure Boot's state and mode, in the words of bootctl.
+// secureBoot is whether the firmware checks signatures, and its mode.
 func (m machine) secureBoot() string {
-	mode, err := secureboot.Read(m.efivars)
-	switch {
-	case err != nil || mode == secureboot.Unknown:
+	state, err := secureboot.Read(m.efivars)
+	if err != nil {
 		return "unknown"
-	case mode == secureboot.Disabled:
-		return "disabled"
-	case mode.Enabled():
-		return "enabled (" + mode.String() + ")"
 	}
-	return "disabled (" + mode.String() + ")"
+	return state.String()
 }
 
 func (m machine) osVersion() string {

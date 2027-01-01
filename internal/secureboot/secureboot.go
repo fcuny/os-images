@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// Package secureboot tells which Secure Boot mode the machine's firmware is in.
+// Package secureboot tells the state of Secure Boot on this machine: which mode the firmware is in, and whether it
+// checks signatures. The mode doesn't say the second one.
 package secureboot
 
 import (
@@ -11,19 +12,18 @@ import (
 	"path/filepath"
 )
 
-// Mode is one of the modes in the UEFI specification, section 32.3, or Disabled.
+// Mode is one of the modes in the UEFI specification, section 32.3. It can change while the machine runs: enrolling a
+// platform key ends Setup at once.
 type Mode int
 
 const (
 	// Unknown is a combination of variables that the specification doesn't have.
 	Unknown Mode = iota
-	// Disabled is Secure Boot turned off, with a platform key. The specification has no name for it.
-	Disabled
-	// Setup has no platform key: anyone can enroll keys, and the firmware runs unsigned programs.
+	// Setup has no platform key: anyone can enroll keys.
 	Setup
-	// Audit is Setup, but the firmware also records which programs it would have refused.
+	// Audit has no platform key either, and the firmware records which programs it would have refused.
 	Audit
-	// User has a platform key: the firmware checks signatures, and only takes signed changes to its keys.
+	// User has a platform key: the firmware only takes signed changes to its keys.
 	User
 	// Deployed is User, but harder to leave.
 	Deployed
@@ -31,8 +31,6 @@ const (
 
 func (m Mode) String() string {
 	switch m {
-	case Disabled:
-		return "disabled"
 	case Setup:
 		return "setup"
 	case Audit:
@@ -45,8 +43,21 @@ func (m Mode) String() string {
 	return "unknown"
 }
 
-// Enabled says whether the firmware refuses programs that aren't signed.
-func (m Mode) Enabled() bool { return m == User || m == Deployed }
+// State is what the firmware says about Secure Boot.
+type State struct {
+	// Enabled says whether the firmware checks signatures during this boot. A change of the keys doesn't change it
+	// until the next one, so it can be true in Setup, and false in User.
+	Enabled bool
+	Mode    Mode
+}
+
+// String is the state in the style of bootctl, such as "enabled (user)".
+func (s State) String() string {
+	if s.Enabled {
+		return "enabled (" + s.Mode.String() + ")"
+	}
+	return "disabled (" + s.Mode.String() + ")"
+}
 
 const (
 	// Efivars is where Linux shows the firmware's variables.
@@ -56,41 +67,39 @@ const (
 	global = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 )
 
-// Read is the mode, from the variables in dir. The error is fs.ErrNotExist without UEFI or Secure Boot.
-func Read(dir string) (Mode, error) {
-	secureBoot, err := flag(dir, "SecureBoot")
+// Read is the state, from the variables in dir. The error is fs.ErrNotExist without UEFI or Secure Boot.
+func Read(dir string) (State, error) {
+	enabled, err := flag(dir, "SecureBoot")
 	if err != nil {
-		return Unknown, err
+		return State{}, err
 	}
-	// Without this one, Setup could pass for something else.
+	// Without this one, Setup could pass for User.
 	setupMode, err := flag(dir, "SetupMode")
 	if err != nil {
-		return Unknown, err
+		return State{}, err
 	}
 	// Firmware from before UEFI 2.5 doesn't have these two, nor their modes.
 	auditMode, err := flag(dir, "AuditMode")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Unknown, err
+		return State{}, err
 	}
 	deployedMode, err := flag(dir, "DeployedMode")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Unknown, err
+		return State{}, err
 	}
-	return mode(secureBoot, setupMode, auditMode, deployedMode), nil
+	return State{Enabled: enabled, Mode: mode(setupMode, auditMode, deployedMode)}, nil
 }
 
-func mode(secureBoot, setupMode, auditMode, deployedMode bool) Mode {
-	type variables struct{ secureBoot, setupMode, auditMode, deployedMode bool }
-	switch (variables{secureBoot, setupMode, auditMode, deployedMode}) {
-	case variables{}:
-		return Disabled
+func mode(setupMode, auditMode, deployedMode bool) Mode {
+	type variables struct{ setupMode, auditMode, deployedMode bool }
+	switch (variables{setupMode, auditMode, deployedMode}) {
 	case variables{setupMode: true}:
 		return Setup
 	case variables{setupMode: true, auditMode: true}:
 		return Audit
-	case variables{secureBoot: true}:
+	case variables{}:
 		return User
-	case variables{secureBoot: true, deployedMode: true}:
+	case variables{deployedMode: true}:
 		return Deployed
 	}
 	return Unknown

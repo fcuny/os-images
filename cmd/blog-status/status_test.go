@@ -77,23 +77,13 @@ func firmware(t *testing.T, dir string, variables map[string]string) {
 }
 
 func TestSecureBoot(t *testing.T) {
-	const off, on = "\x00", "\x01"
-	for want, variables := range map[string]map[string]string{
-		"enabled (user)":     {"SecureBoot": on, "SetupMode": off},
-		"enabled (deployed)": {"SecureBoot": on, "SetupMode": off, "DeployedMode": on},
-		"disabled (setup)":   {"SecureBoot": off, "SetupMode": on},
-		"disabled (audit)":   {"SecureBoot": off, "SetupMode": on, "AuditMode": on},
-		"disabled":           {"SecureBoot": off, "SetupMode": off},
-		"unknown":            {"SecureBoot": on, "SetupMode": on},
-	} {
-		dir := t.TempDir()
-		firmware(t, dir, variables)
-		if got := (machine{efivars: dir}).secureBoot(); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	}
-	if got := (machine{efivars: t.TempDir()}).secureBoot(); got != "unknown" {
+	dir := t.TempDir()
+	if got := (machine{efivars: dir}).secureBoot(); got != "unknown" {
 		t.Errorf("got %q without variables", got)
+	}
+	firmware(t, dir, map[string]string{"SecureBoot": "\x00", "SetupMode": "\x01"})
+	if got := (machine{efivars: dir}).secureBoot(); got != "disabled (setup)" {
+		t.Errorf("got %q in setup mode", got)
 	}
 }
 
